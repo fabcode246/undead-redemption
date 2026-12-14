@@ -1,16 +1,9 @@
--- res/game/data.lua -- every tunable number, colour and word in one place.
+-- res/game/data.lua -- dead-cells branch: side-view tunables, colours, words.
 
 local D = {}
 
 D.TITLE = "UNDEAD REDEMPTION"
-
--- Geometry. Tiles are 56 px; a floor is a 7x7 grid of 16x12-tile cells.
 D.TILE = 56
-D.COLS, D.ROWS = 7, 7
-D.CELL_W, D.CELL_H = 16, 12
-D.ROOM_COUNTS = {9, 10, 11}
-D.ROOM_W = {8, 10, 12}
-D.ROOM_H = {6, 8}
 D.FLOOR_NAMES = {"THE THRESHOLD", "THE CHOIR", "THE SANCTUM"}
 D.FLOOR_NUM = {"I", "II", "III"}
 
@@ -30,32 +23,56 @@ D.C = {
 	wood = 0x6a4a2b, woodHi = 0x8f663a,
 	glass = {0x2f5fb3, 0x9c2f2c, 0xd9a441, 0x4f7a4a, 0x6a3fa0},
 }
-D.PLAYER = {hp = 6, speed = 150, r = 13, iframe = 0.9}
-D.CROSS = {
-	windup = 0.05, active = 0.10, recover = 0.12, -- phases: raise, sweep, settle
-	quick_recover = 0.04, quick_min = 0.06,
-	arc = 120, reach = 62, dmg = 2, lunge = 18, buffer = 0.15,
-	kb = 540, kb_decay = 9, stun = 0.22, weight_kb = 1.35, weight_stun = 0.6,
-	hitstop = 0.055, assist_cone = 30, assist_margin = 26,
+
+-- Side-view physics and level layout.
+D.SIDE = {
+	gravity = 1600, max_fall = 950,
+	speed = 220, accel = 2400, friction = 2800,
+	jump = 640, coyote = 0.10, jump_buf = 0.14, jump_cut = 0.45,
+	roll_speed = 340, roll_time = 0.32, roll_iframe = 0.22, roll_cd = 0.50,
+	drop_time = 0.22,
+	half_w = 11, half_h = 16,
+	combo_window = 0.42,
+	water_vx = 330, water_vy = -300, water_g = 1200, water_life = 0.75,
+	camera_look = 80,
+	pit_damage = 1,
+	ROWS = 13, GROUND_ROW = 11,
+	WIDTHS = {156, 172, 188},
+	GHOULS = {9, 12, 15}, SPIRITS = {5, 7, 9},
 }
-D.GHOUL = {hp = 4, speed = 70, r = 15, dmg = 1}
-D.SPIRIT = {hp = 4, speed = 42, r = 14, dmg = 1, wobble = 22, freq = 2.2}
-D.WATER = {max = 3, range = 240, flight = 0.35, radius = 56, dmg_ghoul = 2, dmg_spirit = 4, cd = 0.45}
-D.SOUL = {magnet = 80, magnet_draw = 190, pick = 24, speed = 250, ghoul_drop = 0.2}
+
+D.CROSS = {arc = 130, buffer = 0.15, kb_decay = 9, hitstop = 0.055, quick_recover = 0.03, quick_min = 0.05}
+
+D.SIDE_SWING = {
+	light = {w = 0.05, a = 0.09, r = 0.10, dmg = 2, reach = 60, kb = 430, stun = 0.18, lunge = 14},
+	heavy = {w = 0.07, a = 0.11, r = 0.14, dmg = 3, reach = 68, kb = 780, stun = 0.34, lunge = 22},
+}
+
+D.PLAYER = {hp = 6, iframe = 0.9}
+
+D.GHOUL = {
+	hp = 4, r = 15, dmg = 1,
+	patrol = 45, chase = 92,
+	aggro_x = 430, aggro_y = 180,
+	windup_range = 112, windup = 0.42,
+	lunge = 330, lunge_t = 0.20, recover = 0.45, cd = 1.0,
+}
+D.SPIRIT = {hp = 4, r = 14, dmg = 1, speed = 64, aggro = 560, wobble = 28, freq = 2.2}
+
+D.WATER = {max = 3, radius = 56, dmg_ghoul = 2, dmg_spirit = 4, cd = 0.45}
+D.SOUL = {magnet = 80, magnet_draw = 190, pick = 26, speed = 260, ghoul_drop = 0.2}
 D.ANGEL_COST = {4, 5, 6}
-D.ANGEL_REACH = 88
-D.FONT_REACH = 74
-D.GATE_REACH = 100
-D.FLOOR_BUDGET = {4, 5, 6}
-D.EXIT_EXTRA = 2
+D.ANGEL_REACH = 86
+D.FONT_REACH = 78
+D.DOOR_REACH = 96
 
 D.UPGRADES = {
 	{id = "zeal", name = "ZEAL", desc = "Cross strikes harder. +1 damage.", max = 3},
-	{id = "quick", name = "QUICK HANDS", desc = "Swing again sooner. -0.04s recovery.", max = 2},
+	{id = "quick", name = "QUICK HANDS", desc = "Swing again sooner. -0.03s recovery.", max = 2},
 	{id = "vessel", name = "DEEPER VESSEL", desc = "Carry one more holy water. Refilled.", max = 2},
 	{id = "reach", name = "ISAIAH'S REACH", desc = "Splash reaches further. +14 radius.", max = 2},
-	{id = "sandals", name = "SANDALS", desc = "Walk faster. +12% speed.", max = 2},
-	{id = "weight", name = "WEIGHT OF THE SPIRIT", desc = "Heavy knockback, long stun on ghouls.", max = 1},
+	{id = "sandals", name = "SANDALS", desc = "Run faster. +12% speed.", max = 2},
+	{id = "weight", name = "WEIGHT OF THE SPIRIT", desc = "Heavier knockback, longer stun on ghouls.", max = 1},
 	{id = "draw", name = "SOUL DRAW", desc = "Souls fly to you. Spirits give +1 soul.", max = 1},
 	{id = "transfig", name = "TRANSFIGURATION", desc = "+2 max HP, and heal 2.", max = 2},
 	{id = "baptism", name = "SECOND BAPTISM", desc = "Once a run, rise from a killing blow at 2 HP.", max = 1},

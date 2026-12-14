@@ -1,402 +1,202 @@
--- res/game/mapgen.lua -- seeded cathedral floor: cells, rooms, corridors, walls,
--- pillars, props and spawn tiles.  Pure Lua: no engine calls, deterministic.
+-- res/game/mapgen.lua -- dead-cells branch: seeded side-view biome.
+-- Tiles: 0 empty, 1 solid, 3 one-way platform.  Pure Lua, deterministic.
 
 local D = require("data")
 local Rng = require("rng")
 local MG = {}
 
 local T = D.TILE
-local DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
+local H = D.SIDE.ROWS          -- 13 rows = 728 px (one screen tall)
+local GY = D.SIDE.GROUND_ROW   -- first ground row (1-based), top surface at (GY-1)*T
 
--- obstacle patterns, interior tile coords 1..w / 1..h
-local function pattern_tiles(kind, w, h)
-	local out = {}
-	local function add(x, y) out[#out + 1] = {x = x, y = y} end
-	if kind == "pillars" then
-		add(3, 2); add(w - 2, 2); add(3, h - 1); add(w - 2, h - 1)
-	elseif kind == "centre" then
-		local px, py = math.floor(w / 2), math.floor(h / 2)
-		add(px, py); add(px + 1, py); add(px, py + 1); add(px + 1, py + 1)
-	elseif kind == "bars" then
-		add(3, 2); add(4, 2); add(w - 3, 2); add(w - 2, 2)
-		add(3, h - 1); add(4, h - 1); add(w - 3, h - 1); add(w - 2, h - 1)
-	elseif kind == "cross" then
-		local cy = math.floor(h / 2)
-		for x = 3, w - 2 do add(x, cy) end
-		local cx = math.floor(w / 2)
-		for y = 2, h - 1 do add(cx, y) end
-	elseif kind == "diagonal" then
-		add(3, 2); add(4, 3); add(w - 2, h - 1); add(w - 3, h - 2)
-	end
-	return out
+function MG.ground_y()
+	return (GY - 1) * T
 end
 
--- door-side tile names, interior-local coords
-local function door_inside(r, d)
-	local ix, iy
-	if d.x < r.x0 then ix, iy = r.x0, d.y
-	elseif d.x >= r.x0 + r.w then ix, iy = r.x0 + r.w - 1, d.y
-	elseif d.y < r.y0 then ix, iy = d.x, r.y0
-	else ix, iy = d.x, r.y0 + r.h - 1 end
-	return ix - r.x0 + 1, iy - r.y0 + 1
+function MG.ground_feet()
+	return (GY - 1) * T
 end
 
--- obstacles must not seal any door off from the rest of the room
-local function pattern_ok(r, obs)
-	local total, reach = 0, 0
-	local seen = {}
-	for y = 1, r.h do
-		for x = 1, r.w do
-			if not obs[y * 100 + x] then total = total + 1 end
-		end
-	end
-	local starts = {}
-	for _, d in ipairs(r.doors) do
-		local lx, ly = door_inside(r, d)
-		if obs[ly * 100 + lx] then return false end
-		starts[#starts + 1] = {x = lx, y = ly}
-	end
-	if #starts == 0 then return true end
-	local q = {starts[1]}
-	seen[starts[1].y * 100 + starts[1].x] = true
-	reach = 1
-	local head = 1
-	while head <= #q do
-		local c = q[head]; head = head + 1
-		for _, d in ipairs(DIRS) do
-			local nx, ny = c.x + d[1], c.y + d[2]
-			local key = ny * 100 + nx
-			if nx >= 1 and ny >= 1 and nx <= r.w and ny <= r.h and not obs[key] and not seen[key] then
-				seen[key] = true
-				reach = reach + 1
-				q[#q + 1] = {x = nx, y = ny}
-			end
-		end
-	end
-	if reach ~= total then return false end
-	for k = 2, #starts do
-		if not seen[starts[k].y * 100 + starts[k].x] then return false end
-	end
-	return true
-end
-
-function MG.generate(seed, floor_idx, room_count)
+function MG.generate(seed, floor_idx)
 	local rng = Rng.new(seed)
-	local w, h = D.COLS * D.CELL_W, D.ROWS * D.CELL_H
+	local W = D.SIDE.WIDTHS[floor_idx] or D.SIDE.WIDTHS[1]
 	local tiles = {}
-	for y = 1, h do
+	for y = 1, H do
 		local row = {}
-		for x = 1, w do row[x] = 0 end
+		for x = 1, W do row[x] = 0 end
 		tiles[y] = row
 	end
+	local gfeet = MG.ground_feet()
 
-	-- 1. cells by random growth
-	local used, cells = {}, {}
-	local sx, sy = rng:int(D.COLS), rng:int(D.ROWS)
-	used[sy * 100 + sx] = true
-	cells[1] = {x = sx, y = sy}
-	while #cells < room_count do
-		local cands = {}
-		for _, c in ipairs(cells) do
-			for _, d in ipairs(DIRS) do
-				local nx, ny = c.x + d[1], c.y + d[2]
-				if nx >= 1 and nx <= D.COLS and ny >= 1 and ny <= D.ROWS and not used[ny * 100 + nx] then
-					cands[#cands + 1] = {x = nx, y = ny}
-				end
+	-- ground slab + side walls
+	for x = 1, W do
+		for y = GY, H do tiles[y][x] = 1 end
+	end
+	for y = 1, H do tiles[y][1] = 1; tiles[y][W] = 1 end
+
+	local arena_x0 = W - 19
+	local arena_x1 = W - 1
+
+	-- pits (2 tiles wide, never near the start or inside the arena)
+	local x = 12
+	while x < arena_x0 - 8 do
+		if rng:chance(0.55) then
+			for k = 0, 1 do
+				for y = GY, H do tiles[y][x + k] = 0 end
 			end
-		end
-		if #cands == 0 then break end
-		local p = cands[rng:int(#cands)]
-		used[p.y * 100 + p.x] = true
-		cells[#cells + 1] = {x = p.x, y = p.y}
-	end
-	local n = #cells
-	local by_cell = {}
-	for i, c in ipairs(cells) do by_cell[c.y * 100 + c.x] = i end
-
-	-- 2. edges: BFS tree + up to 2 loop edges
-	local edges, has_edge = {}, {}
-	local function add_edge(a, b)
-		if has_edge[a * 100 + b] then return end
-		has_edge[a * 100 + b] = true
-		has_edge[b * 100 + a] = true
-		edges[#edges + 1] = {a = a, b = b}
-	end
-	local visited = {[1] = true}
-	local q = {1}
-	local head = 1
-	while head <= #q do
-		local cur = q[head]; head = head + 1
-		local c = cells[cur]
-		local nb = {}
-		for _, d in ipairs(DIRS) do
-			local j = by_cell[(c.y + d[2]) * 100 + (c.x + d[1])]
-			if j and not visited[j] then nb[#nb + 1] = j end
-		end
-		rng:shuffle(nb)
-		for _, j in ipairs(nb) do
-			if not visited[j] then
-				visited[j] = true
-				add_edge(cur, j)
-				q[#q + 1] = j
-			end
-		end
-	end
-	local extra = {}
-	for a = 1, n do
-		local ca = cells[a]
-		for _, d in ipairs({{1, 0}, {0, 1}}) do
-			local b = by_cell[(ca.y + d[2]) * 100 + (ca.x + d[1])]
-			if b and not has_edge[a * 100 + b] then extra[#extra + 1] = {a = a, b = b} end
-		end
-	end
-	rng:shuffle(extra)
-	for k = 1, math.min(2, #extra) do add_edge(extra[k].a, extra[k].b) end
-
-	-- 3. room geometry, carve interiors
-	local rooms = {}
-	for i, c in ipairs(cells) do
-		local rw = rng:pick(D.ROOM_W)
-		local rh = rng:pick(D.ROOM_H)
-		local x0 = (c.x - 1) * D.CELL_W + math.floor((D.CELL_W - rw) / 2) + 1
-		local y0 = (c.y - 1) * D.CELL_H + math.floor((D.CELL_H - rh) / 2) + 1
-		local r = {
-			i = i, cx = c.x, cy = c.y, x0 = x0, y0 = y0, w = rw, h = rh,
-			type = "combat", doors = {}, nb = {}, obs = {}, spawns = {},
-			center_x = (x0 - 0.5 + rw / 2) * T,
-			center_y = (y0 - 0.5 + rh / 2) * T,
-		}
-		rooms[i] = r
-		for y = y0, y0 + rh - 1 do
-			for x = x0, x0 + rw - 1 do tiles[y][x] = 2 end
-		end
-	end
-
-	-- 4. corridors and door tiles
-	for _, e in ipairs(edges) do
-		local a, b = rooms[e.a], rooms[e.b]
-		a.nb[#a.nb + 1] = b.i
-		b.nb[#b.nb + 1] = a.i
-		if a.cy == b.cy then
-			local l, r = a, b
-			if a.cx > b.cx then l, r = b, a end
-			local y1 = (l.cy - 1) * D.CELL_H + D.CELL_H / 2
-			local y2 = y1 + 1
-			local x1, x2 = l.x0 + l.w, r.x0 - 1
-			for x = x1, x2 do tiles[y1][x] = 2; tiles[y2][x] = 2 end
-			l.doors[#l.doors + 1] = {x = x1, y = y1}
-			l.doors[#l.doors + 1] = {x = x1, y = y2}
-			r.doors[#r.doors + 1] = {x = x2, y = y1}
-			r.doors[#r.doors + 1] = {x = x2, y = y2}
+			x = x + 2 + rng:int(10, 16)
 		else
-			local t, btm = a, b
-			if a.cy > b.cy then t, btm = b, a end
-			local x1 = (t.cx - 1) * D.CELL_W + D.CELL_W / 2
-			local x2 = x1 + 1
-			local y1, y2 = t.y0 + t.h, btm.y0 - 1
-			for y = y1, y2 do tiles[y][x1] = 2; tiles[y][x2] = 2 end
-			t.doors[#t.doors + 1] = {x = x1, y = y1}
-			t.doors[#t.doors + 1] = {x = x2, y = y1}
-			btm.doors[#btm.doors + 1] = {x = x1, y = y2}
-			btm.doors[#btm.doors + 1] = {x = x2, y = y2}
+			x = x + rng:int(7, 11)
 		end
 	end
 
-	-- 5. wall ring around every floor tile
-	for y = 1, h do
-		local row = tiles[y]
-		for x = 1, w do
-			if row[x] ~= 2 then
-				local near = false
-				for dy = -1, 1 do
-					local ry = tiles[y + dy]
-					if ry then
-						for dx = -1, 1 do
-							if ry[x + dx] == 2 then near = true end
-						end
-					end
-				end
-				if near then row[x] = 1 end
+	-- one-way platform beats
+	local platforms_ok = function(sx, len, row)
+		for k = 0, len - 1 do
+			local tx = sx + k
+			if tx >= 3 and tx < arena_x0 - 2 and tiles[row] and tiles[row][tx] == 0 then
+				tiles[row][tx] = 3
+			end
+		end
+	end
+	local px = 8
+	while px < arena_x0 - 12 do
+		local beat = rng:float()
+		if beat < 0.30 then
+			-- nothing, let the ground breathe
+		elseif beat < 0.56 then
+			platforms_ok(px, rng:int(4, 7), 9)
+		elseif beat < 0.80 then
+			local len = rng:int(4, 5)
+			platforms_ok(px, len, 9)
+			platforms_ok(px + len + rng:int(1, 2), rng:int(3, 4), 7)
+		else
+			platforms_ok(px, 4, 9)
+			platforms_ok(px + 1, 4, 7)
+			platforms_ok(px + 2, 3, 5)
+		end
+		px = px + rng:int(8, 12)
+	end
+
+	-- validate reachability: row 9 needs ground within 3 tiles; row 7 needs a
+	-- row 9 tile within 3; row 5 needs a row 7 tile within 3.
+	local function near_row(tx, row, rad)
+		for k = -rad, rad do
+			local x2 = tx + k
+			if x2 >= 1 and x2 <= W and tiles[row][x2] == 3 then return true end
+		end
+		return false
+	end
+	local function near_ground(tx, rad)
+		for k = -rad, rad do
+			local x2 = tx + k
+			if x2 >= 1 and x2 <= W and tiles[GY][x2] == 1 then return true end
+		end
+		return false
+	end
+	for _, row in ipairs({9, 7, 5}) do
+		for x2 = 1, W do
+			if tiles[row][x2] == 3 then
+				local ok
+				if row == 9 then ok = near_ground(x2, 3)
+				elseif row == 7 then ok = near_row(x2, 9, 3)
+				else ok = near_row(x2, 7, 3) end
+				if not ok then tiles[row][x2] = 0 end
 			end
 		end
 	end
 
-	-- 6. room graph distances -> special rooms
-	local dist = {[1] = 0}
-	local bq = {1}
-	local bh = 1
-	while bh <= #bq do
-		local cur = bq[bh]; bh = bh + 1
-		for _, nb in ipairs(rooms[cur].nb) do
-			if dist[nb] == nil then
-				dist[nb] = dist[cur] + 1
-				bq[#bq + 1] = nb
-			end
-		end
-	end
-	local exit_i, best = 2, -1
-	for i = 1, n do
-		if (dist[i] or -1) > best and i ~= 1 then best = dist[i] or -1; exit_i = i end
-	end
-	rooms[1].type = "start"
-	rooms[exit_i].type = "exit"
-	local function pick_room(min_dist)
-		local cand = {}
-		for i = 1, n do
-			if rooms[i].type == "combat" and (dist[i] or 0) >= min_dist then cand[#cand + 1] = i end
-		end
-		if #cand == 0 then
-			for i = 1, n do
-				if rooms[i].type == "combat" then cand[#cand + 1] = i end
-			end
-		end
-		if #cand == 0 then return nil end
-		return cand[rng:int(#cand)]
-	end
-	local angel_i = pick_room(2)
-	if angel_i then rooms[angel_i].type = "angel" end
-	local fonts = {}
-	for _ = 1, 2 do
-		local fi = pick_room(0)
-		if fi then rooms[fi].type = "font"; fonts[#fonts + 1] = fi end
+	-- make sure the arena ground is continuous (pits were kept out anyway)
+	for x2 = arena_x0 - 2, W do
+		for y = GY, H do tiles[y][x2] = 1 end
 	end
 
-	-- 7. props, obstacles, spawns
-	local wall_kinds = {
-		{"none", "pillars", "bars"},
-		{"none", "pillars", "centre", "bars", "cross"},
-		{"none", "pillars", "centre", "bars", "cross", "diagonal"},
-	}
-	for i = 1, n do
-		local r = rooms[i]
-		local res = {}
-		local function reserve(lx, ly)
-			res[(r.y0 + ly - 1) * 1000 + (r.x0 + lx - 1)] = true
+	local function ground_col(x2)
+		return x2 >= 1 and x2 <= W and tiles[GY][x2] == 1
+	end
+	local function find_ground(xt, minx, maxx)
+		for d = 0, 30 do
+			for _, x2 in ipairs({xt - d, xt + d}) do
+				if x2 >= minx and x2 <= maxx and ground_col(x2) and ground_col(x2 - 1) and ground_col(x2 + 1) then
+					return x2
+				end
+			end
 		end
-		local cx1, cy1 = math.floor(r.w / 2), math.floor(r.h / 2)
-		if r.type == "font" then
-			reserve(3, r.h - 2)
-			r.font = {used = false, x = (r.x0 + 2 - 0.5) * T, y = (r.y0 + r.h - 3 - 0.5) * T}
-		elseif r.type == "angel" then
-			for dx = 0, 1 do for dy = 0, 1 do reserve(cx1 + dx, cy1 + dy) end end
-			r.angel_pos = {x = r.center_x, y = r.center_y - 4}
-		elseif r.type == "exit" then
-			reserve(cx1, 1); reserve(cx1 + 1, 1)
-			r.gate = {x = r.center_x, y = (r.y0 - 0.5 + 0.95) * T}
-		elseif r.type == "start" then
-			for dx = 0, 1 do for dy = 0, 1 do reserve(cx1 + dx, cy1 + dy) end end
-		end
+		return xt
+	end
 
-		local obs = nil
-		if r.type == "combat" or r.type == "exit" then
-			local kinds = wall_kinds[floor_idx] or wall_kinds[1]
-			local chosen = kinds[rng:int(#kinds)]
-			if chosen ~= "none" then
-				local set = {}
-				for _, p in ipairs(pattern_tiles(chosen, r.w, r.h)) do
-					if p.x >= 2 and p.x <= r.w - 1 and p.y >= 2 and p.y <= r.h - 1 then
-						local ax, ay = r.x0 + p.x - 1, r.y0 + p.y - 1
-						if not res[ay * 1000 + ax] then set[p.y * 100 + p.x] = {x = p.x, y = p.y} end
-					end
-				end
-				if pattern_ok(r, set) then obs = set end
-			end
-		end
-		if obs then
-			for _, p in pairs(obs) do
-				local ax, ay = r.x0 + p.x - 1, r.y0 + p.y - 1
-				tiles[ay][ax] = 1
-				r.obs[#r.obs + 1] = {x = ax, y = ay}
-			end
-		end
+	local start_tx = 4
+	local font1_tx = find_ground(math.floor(W * 0.30), 12, arena_x0 - 8)
+	local angel_tx = find_ground(math.floor(W * 0.47), 16, arena_x0 - 10)
+	local font2_tx = find_ground(math.floor(W * 0.66), 16, arena_x0 - 8)
+	local exit_tx = W - 5
 
-		-- spawn tiles: BFS over free interior tiles starting at the door-inside tiles
-		local distf, fq = {}, {}
-		for _, d in ipairs(r.doors) do
-			local lx, ly = door_inside(r, d)
-			local key = ly * 100 + lx
-			if not distf[key] then
-				distf[key] = 0
-				fq[#fq + 1] = {x = lx, y = ly}
-			end
+	-- ghouls on the ground
+	local ghoul_n = D.SIDE.GHOULS[floor_idx] or D.SIDE.GHOULS[1]
+	local spirit_n = D.SIDE.SPIRITS[floor_idx] or D.SIDE.SPIRITS[1]
+	local cand = {}
+	for x2 = 10, arena_x0 - 4 do
+		if ground_col(x2) and ground_col(x2 + 1) and ground_col(x2 - 1) then cand[#cand + 1] = x2 end
+	end
+	rng:shuffle(cand)
+	local used = {}
+	local function allowed(x2)
+		if math.abs(x2 - start_tx) < 12 then return false end
+		if math.abs(x2 - font1_tx) < 5 or math.abs(x2 - font2_tx) < 5 or math.abs(x2 - angel_tx) < 8 then return false end
+		for _, u in ipairs(used) do
+			if math.abs(u - x2) < 4 then return false end
 		end
-		local fh = 1
-		while fh <= #fq do
-			local c = fq[fh]; fh = fh + 1
-			local dc = distf[c.y * 100 + c.x]
-			for _, d in ipairs(DIRS) do
-				local nx, ny = c.x + d[1], c.y + d[2]
-				local key = ny * 100 + nx
-				if nx >= 1 and ny >= 1 and nx <= r.w and ny <= r.h and distf[key] == nil then
-					local ax, ay = r.x0 + nx - 1, r.y0 + ny - 1
-					if tiles[ay][ax] == 2 then
-						distf[key] = dc + 1
-						fq[#fq + 1] = {x = nx, y = ny}
-					end
-				end
-			end
+		return true
+	end
+	local ghoul_spawns = {}
+	for _, x2 in ipairs(cand) do
+		if #ghoul_spawns >= ghoul_n then break end
+		if allowed(x2) then
+			used[#used + 1] = x2
+			ghoul_spawns[#ghoul_spawns + 1] = {kind = "ghoul", x = (x2 - 0.5) * T, y = gfeet - D.GHOUL.r}
 		end
-		local function collect(mind)
-			local out = {}
-			for ly = 1, r.h do
-				for lx = 1, r.w do
-					local key = ly * 100 + lx
-					local dc = distf[key]
-					if dc and dc >= mind then
-						local ax, ay = r.x0 + lx - 1, r.y0 + ly - 1
-						if not res[ay * 1000 + ax] then
-							out[#out + 1] = {x = (ax - 0.5) * T, y = (ay - 0.5) * T}
-						end
-					end
-				end
-			end
-			return out
-		end
-		local cand = collect(3)
-		if #cand < 2 then cand = collect(2) end
-		if #cand < 2 then cand = collect(1) end
-		if #cand < 2 then
-			cand = {}
-			for ly = 1, r.h do
-				for lx = 1, r.w do
-					local ax, ay = r.x0 + lx - 1, r.y0 + ly - 1
-					if tiles[ay][ax] == 2 then
-						cand[#cand + 1] = {x = (ax - 0.5) * T, y = (ay - 0.5) * T}
-					end
-				end
-			end
-		end
-		rng:shuffle(cand)
-		for k = 1, math.min(8, #cand) do r.spawns[k] = cand[k] end
+	end
+
+	-- spirits in the air
+	local spirit_spawns = {}
+	for _ = 1, spirit_n do
+		local tx = rng:int(14, arena_x0 - 4)
+		local row = rng:int(4, 9)
+		spirit_spawns[#spirit_spawns + 1] = {kind = "spirit", x = (tx - 0.5) * T, y = (row - 0.5) * T}
+	end
+
+	-- exit arena wave (spawned when the player crosses arena.trigger_x)
+	local arena_wave = {}
+	local gcount = (floor_idx == 1) and 2 or 3
+	local scount = (floor_idx == 1) and 1 or 2
+	for i = 1, gcount do
+		local tx = W - 10 + (i - 1) * 3
+		arena_wave[#arena_wave + 1] = {kind = "ghoul", x = (tx - 0.5) * T, y = gfeet - D.GHOUL.r}
+	end
+	for i = 1, scount do
+		local tx = W - 15 + i * 2
+		arena_wave[#arena_wave + 1] = {kind = "spirit", x = (tx - 0.5) * T, y = (6 - (i - 1)) * T}
 	end
 
 	return {
-		w = w, h = h, tiles = tiles, rooms = rooms, start = 1, exit = exit_i,
-		angel = angel_i, fonts = fonts, edges = edges, dist = dist,
+		w = W, h = H, tiles = tiles, ground_y = gfeet,
+		ground_row = GY,
+		start = {x = (start_tx - 0.5) * T, y = gfeet},
+		fonts = {
+			{x = (font1_tx - 0.5) * T, y = gfeet},
+			{x = (font2_tx - 0.5) * T, y = gfeet},
+		},
+		angel = {x = (angel_tx - 0.5) * T, y = gfeet},
+		exit = {x = (exit_tx - 0.5) * T, y = gfeet},
+		arena = {
+			x0 = arena_x0, x1 = arena_x1,
+			trigger_x = (arena_x0 - 0.5) * T,
+			seal_tx = arena_x0 - 1,
+		},
+		ghoul_spawns = ghoul_spawns,
+		spirit_spawns = spirit_spawns,
+		arena_wave = arena_wave,
 	}
 end
-
--- flood-fill floor tiles from a start tile; returns the set and count
-function MG.flood(floor, tx, ty)
-	local seen, count = {}, 0
-	local q = {{x = tx, y = ty}}
-	seen[ty * 10000 + tx] = true
-	local head = 1
-	while head <= #q do
-		local c = q[head]; head = head + 1
-		count = count + 1
-		for _, d in ipairs(DIRS) do
-			local nx, ny = c.x + d[1], c.y + d[2]
-			local row = floor.tiles[ny]
-			if row and row[nx] == 2 and not seen[ny * 10000 + nx] then
-				seen[ny * 10000 + nx] = true
-				q[#q + 1] = {x = nx, y = ny}
-			end
-		end
-	end
-	return seen, count
-end
-
-MG.door_inside = door_inside
 
 return MG

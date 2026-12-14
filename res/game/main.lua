@@ -1,4 +1,4 @@
--- res/game/main.lua -- Undead Redemption: the loom host glue, input, render, UI.
+-- res/game/main.lua -- dead-cells branch: side-view renderer, input, UI.
 package.path = package.path .. ";res/game/?.lua;"
 
 local D = require("data")
@@ -13,6 +13,7 @@ local floor, min, max, sqrt, abs = math.floor, math.min, math.max, math.sqrt, ma
 local cos, sin, rad = math.cos, math.sin, math.rad
 local T = D.TILE
 local C = D.C
+local SIDE = D.SIDE
 
 -- --------------------------------------------------------------------------
 -- small helpers
@@ -42,7 +43,6 @@ local function fmt_time(t)
 	return string.format("%d:%02d", floor(t / 60), floor(t % 60))
 end
 
--- filled polygon from absolute world points (winding normalised: engine culls back faces)
 local function fill_poly(pts, color)
 	local n = #pts
 	if n < 3 then return end
@@ -64,116 +64,97 @@ local function fill_poly(pts, color)
 	draw.poly(cx, cy, 0, 0, {points = loc, color = color})
 end
 
-local function in_view(x, y, pad)
-	local vw, vh = view.size()
-	local cx, cy = camera.pos()
-	return x > cx - vw * 0.5 - pad and x < cx + vw * 0.5 + pad
-		and y > cy - vh * 0.5 - pad and y < cy + vh * 0.5 + pad
-end
-
 local function light_level(sim, wx, wy)
 	local pl = sim.player
 	local dx, dy = wx - pl.x, wy - pl.y
 	local d2 = dx * dx + dy * dy
-	local lv = 0
-	if d2 < 150 * 150 then lv = 2 elseif d2 < 265 * 265 then lv = 1 end
-	local r = sim.room
-	if r then
-		local lx = r.center_x
-		local ly = (r.y0 - 0.5 + r.h * 0.3) * T
-		local ex, ey = wx - lx, wy - ly
-		local dw2 = ex * ex + ey * ey
-		local wl = 0
-		if dw2 < 175 * 175 then wl = 2 elseif dw2 < 300 * 300 then wl = 1 end
-		if wl > lv then lv = wl end
-	end
-	return lv
+	if d2 < 175 * 175 then return 2 end
+	if d2 < 320 * 320 then return 1 end
+	return 0
 end
 
-local FLOOR_COLS = {
-	[0] = {C.stone0, 0x13100d},
-	[1] = {C.stone2, 0x31271e},
-	[2] = {C.parch0, 0xc4ae83, 0xd0ba8e},
-}
+local function cam_target(sim)
+	local vw = view.size()
+	local pl = sim.player
+	local tx = pl.x + (pl.facing or 1) * SIDE.camera_look
+	tx = min(max(tx, vw * 0.5), sim.w * T - vw * 0.5)
+	return tx, sim.h * T * 0.5
+end
 
 -- --------------------------------------------------------------------------
--- world drawing
+-- world drawing: background, tiles, props
 -- --------------------------------------------------------------------------
-local function draw_tiles(sim)
-	local vw, vh = view.size()
-	local cx, cy = camera.pos()
+local function draw_background(sim, cx, cy, vw, vh)
+	local spacing = 11 * T
+	local span = (vw * 0.5) / 0.55 + spacing
+	local i0 = floor((cx - span) / spacing)
+	local i1 = floor((cx + span) / spacing)
+	for i = i0, i1 do
+		local bwx = cx + (i * spacing - cx) * 0.55
+		draw.rect(bwx - 22, cy - vh * 0.5, 44, vh, 0x130f0d)
+		draw.line(bwx - 22, cy - vh * 0.5, bwx - 22, cy + vh * 0.5, 2, 0x1d1713)
+		draw.line(bwx + 22, cy - vh * 0.5, bwx + 22, cy + vh * 0.5, 2, 0x1d1713)
+		local wx = bwx + spacing * 0.55 * 0.5
+		local ww, wh = 2 * T, 4.4 * T
+		local wy = 54
+		draw.rect(wx - ww * 0.5 - 6, wy - 6, ww + 12, wh + 12, 0x0b0908)
+		draw.rect(wx - ww * 0.5, wy, ww, wh, 0x090807)
+		local cols, rows = 3, 6
+		local pw = (ww - (cols + 1) * 3) / cols
+		local ph = (wh - (rows + 1) * 3) / rows
+		for c = 0, cols - 1 do
+			for r2 = 0, rows - 1 do
+				local col = C.glass[((i * 3 + c * 2 + r2) % 5) + 1]
+				draw.rect(wx - ww * 0.5 + 3 + c * (pw + 3), wy + 3 + r2 * (ph + 3), pw, ph, col)
+			end
+		end
+		draw.rect(wx - ww * 0.5 - 10, wy + wh + 6, ww + 20, 6, 0x241c16)
+		if i % 2 == 0 then
+			draw.line(wx + 32, 0, wx + 32, 108, 3, 0x241c16)
+			draw.circle(wx + 32, 114, 6, 0x241c16)
+		end
+	end
+end
+
+local function draw_tiles(sim, cx, cy, vw, vh)
 	local tx1 = max(1, floor((cx - vw * 0.5) / T) + 1)
-	local tx2 = min(sim.mapw, floor((cx + vw * 0.5) / T) + 1)
+	local tx2 = min(sim.w, floor((cx + vw * 0.5) / T) + 1)
 	local ty1 = max(1, floor((cy - vh * 0.5) / T) + 1)
-	local ty2 = min(sim.maph, floor((cy + vh * 0.5) / T) + 1)
+	local ty2 = min(sim.h, floor((cy + vh * 0.5) / T) + 1)
 	for ty = ty1, ty2 do
 		local row = sim.tiles[ty]
 		for tx = tx1, tx2 do
 			local t = row[tx]
 			local px, py = (tx - 1) * T, (ty - 1) * T
-			if t == 2 then
+			if t == 1 then
 				local lv = light_level(sim, px + T * 0.5, py + T * 0.5)
-				local cols = FLOOR_COLS[lv]
-				local pick = ((tx * 7 + ty * 13) % #cols) + 1
-				draw.rect(px, py, T, T, cols[pick])
-			elseif t == 1 then
-				draw.rect(px, py, T, T, C.wall0)
-				if light_level(sim, px + T * 0.5, py + T * 0.5) > 0 then
-					draw.line(px + 6, py + T - 8, px + T - 8, py + 6, 2, C.wallHatch)
-					draw.line(px + 6, py + T * 0.5, px + T * 0.5, py + 6, 2, C.wallHatch)
+				local body = (lv == 2 and 0x3a2d20) or (lv == 1 and 0x241c15) or 0x14100c
+				draw.rect(px, py, T, T, body)
+				local above = (ty > 1) and sim.tiles[ty - 1][tx] or 0
+				if above ~= 1 and above ~= 3 then
+					local strip = (lv == 2 and 0xd8c497) or (lv == 1 and 0x8a7550) or 0x4a3a28
+					draw.rect(px, py, T, 10, strip)
+					if lv >= 1 then draw.line(px, py + 10, px + T, py + 10, 2, 0x120e0b) end
 				end
-				local below = sim.tiles[ty + 1] and sim.tiles[ty + 1][tx]
-				if below == 2 then
-					draw.line(px, py + T - 1.5, px + T, py + T - 1.5, 3, C.wallRim)
+				if lv >= 1 then
+					draw.line(px + 8, py + T - 8, px + T - 10, py + 20, 2, 0x2a2019)
 				end
+			elseif t == 3 then
+				local lv = light_level(sim, px + T * 0.5, py + T * 0.25)
+				local slab = (lv == 2 and C.woodHi) or (lv == 1 and C.wood) or 0x3a2a1c
+				local top = (lv == 2 and C.parch1) or (lv == 1 and 0x8a7550) or 0x4a3a28
+				draw.rect(px, py, T, 14, slab)
+				draw.rect(px, py, T, 5, top)
+				draw.line(px, py + 14, px + T, py + 14, 2, 0x0d0a08)
+				draw.line(px + 10, py + 14, px + 10, py + 21, 2, slab)
+				draw.line(px + T - 10, py + 14, px + T - 10, py + 21, 2, slab)
 			end
 		end
 	end
 end
 
-local function draw_window(r)
-	-- 2-tile lancet on the top wall, left of the centre door column
-	local c1 = r.x0
-	local px = (c1 - 1) * T
-	local py = (r.y0 - 2) * T + 6
-	local ww = 2 * T
-	local hh = T - 12
-	draw.rect(px - 5, py - 3, ww + 10, hh + 6, 0x070605)
-	draw.rect(px, py, ww, hh, 0x090807)
-	local pw = (ww - 6) / 2
-	local ph = (hh - 6) / 2
-	for i = 0, 1 do
-		for j = 0, 1 do
-			local col = C.glass[((r.i * 3 + i * 2 + j) % 5) + 1]
-			draw.rect(px + 3 + i * (pw + 3), py + 3 + j * (ph + 3), pw, ph, col)
-			draw.rect(px + 3 + i * (pw + 3) + 3, py + 3 + j * (ph + 3) + 3, pw - 6, 2, 0xf0e3bd)
-		end
-	end
-	draw.line(px, py + hh * 0.5, px + ww, py + hh * 0.5, 3, C.gold)
-end
-
-local function draw_door_seals(sim)
-	local r = sim.room
-	if not r then return end
-	for _, d in ipairs(r.doors) do
-		if sim.sealed[d.y * 10000 + d.x] then
-			local dx, dy = (d.x - 1) * T, (d.y - 1) * T
-			draw.rect(dx, dy, T, T, C.ink)
-			draw.rect(dx + 5, dy + T * 0.5 - 5, T - 10, 10, C.wood)
-			draw.rect(dx + T * 0.5 - 5, dy + 4, 10, T - 8, C.wood)
-			draw.rect(dx + T * 0.5 - 3, dy + T * 0.5 - 3, 6, 6, C.gold)
-		end
-	end
-end
-
-local function draw_puddle(pd, pulse)
-	local r = pd.r
-	draw.ellipse(pd.x, pd.y, r, r * 0.62, {stroke = C.lapis, width = 3})
-	draw.ellipse(pd.x, pd.y, r * 0.62, r * 0.38, {stroke = C.lapisHi, width = 2})
-end
-
 local function draw_font(f)
-	local x, y = f.x, f.y
+	local x, y = f.x, f.y - 10
 	draw.ellipse(x, y + 8, 27, 11, {color = 0x120f0c})
 	draw.ellipse(x, y + 4, 26, 12, {color = 0x4a3c2e, stroke = C.ink, width = 2})
 	if not f.used then
@@ -187,7 +168,7 @@ local function draw_font(f)
 end
 
 local function draw_angel(a)
-	local x, y = a.x, a.y
+	local x, y = a.x, a.y - 38
 	local pal = a.palette
 	draw.ellipse(x, y + 36, 44, 10, {color = 0x0b0907})
 	draw.rect(x - 40, y + 22, 80, 16, 0x3a2d21)
@@ -208,73 +189,86 @@ local function draw_angel(a)
 	draw.line(x - 4, y - 8, x - 10, y - 2, 2, pal.wing)
 end
 
-local function draw_gate(r)
-	local g = r.gate
-	local x, y = g.x, g.y
-	draw.rect(x - 58, y - 30, 20, 76, 0x2e241b)
-	draw.rect(x + 38, y - 30, 20, 76, 0x2e241b)
-	draw.rect(x - 58, y - 30, 20, 5, C.gold)
-	draw.rect(x + 38, y - 30, 20, 5, C.gold)
-	draw.ellipse(x, y - 30, 58, 34, {stroke = 0x3e3023, width = 9})
-	draw.rect(x - 38, y - 30, 76, 76, C.ink)
-	if r.cleared then
-		draw.rect(x - 32, y - 28, 64, 70, C.gold)
-		draw.rect(x - 24, y - 12, 48, 50, C.goldHi)
-		draw.rect(x - 8, y - 24, 16, 30, C.parch2)
-		draw.circle(x, y + 8, 6, C.parch2)
+local function draw_door(sim)
+	local x, y = sim.door_x, sim.door_y
+	draw.rect(x - 54, y - 120, 18, 120, 0x2e241b)
+	draw.rect(x + 36, y - 120, 18, 120, 0x2e241b)
+	draw.rect(x - 58, y - 124, 116, 12, 0x3e3023)
+	draw.rect(x - 58, y - 124, 116, 4, C.gold)
+	if sim.door_open then
+		draw.rect(x - 36, y - 112, 72, 112, C.gold)
+		draw.rect(x - 26, y - 96, 52, 96, C.goldHi)
+		draw.rect(x - 10, y - 84, 20, 46, C.parch2)
+		draw.circle(x, y - 26, 8, C.parch2)
 	else
+		draw.rect(x - 36, y - 112, 72, 112, 0x3a2818)
 		for i = -2, 2 do
-			draw.rect(x + i * 15 - 3, y - 28, 6, 68, C.wood)
+			draw.rect(x + i * 14 - 3, y - 108, 6, 108, C.wood)
 		end
-		draw.rect(x - 38, y + 2, 76, 8, C.woodHi)
-		draw.rect(x - 5, y + 12, 10, 10, 0x3b3b3f)
+		draw.rect(x - 36, y - 62, 72, 8, C.woodHi)
+		draw.rect(x - 5, y - 38, 10, 10, 0x3b3b3f)
 	end
 end
 
-local function draw_puddles(sim)
-	for _, pd in ipairs(sim.puddles) do
-		if in_view(pd.x, pd.y, 120) then draw_puddle(pd) end
-	end
-end
-
-local function draw_wisps(sim)
-	for _, w in ipairs(sim.wisps) do
-		if in_view(w.x, w.y, 60) then
-			draw.circle(w.x, w.y, 5, C.gold)
-			draw.circle(w.x, w.y, 8 + sin(time.elapsed * 6 + w.age * 5) * 1.2, C.goldHi, false)
+local function draw_barrier(sim)
+	if sim.arena and sim.arena.sealed then
+		local bx = (sim.arena.seal_tx - 0.5) * T
+		local top = sim.floor.ground_y - 7 * T
+		draw.rect(bx - 7, top, 14, 7 * T, 0x6e2a24)
+		draw.rect(bx - 2, top, 4, 7 * T, C.redHi)
+		for k = 0, 9 do
+			local yy = top + 20 + k * 38
+			if (floor(time.elapsed * 6) + k) % 2 == 0 then
+				draw.poly(bx, yy, 4, 9, {color = C.goldHi, rot = 45})
+			else
+				draw.poly(bx, yy, 4, 6, {color = C.redHi, rot = 45})
+			end
 		end
 	end
 end
 
+-- --------------------------------------------------------------------------
+-- actors
+-- --------------------------------------------------------------------------
 local function draw_ghoul(sim, e)
 	local x, y = e.x, e.y
-	local pl = sim.player
-	local dx, dy = pl.x - x, pl.y - y
-	local d = sqrt(dx * dx + dy * dy)
-	if d < 0.01 then d = 0.01 end
+	local feet = y + e.r
+	local f = e.face or 1
 	local flash = e.flash > 0
+	local lean = 0
 	local body = flash and C.parch2 or C.olive
-	draw.ellipse(x, y + e.r - 2, e.r * 0.92, e.r * 0.42, {color = 0x090807})
-	draw.circle(x, y, e.r, body)
-	draw.circle(x, y, e.r, C.ink2, false)
-	local hx, hy = x + dx / d * e.r * 0.5, y + dy / d * e.r * 0.5
-	draw.circle(hx, hy, 8, flash and C.parch2 or C.oliveHi)
-	draw.circle(hx, hy, 8, C.ink2, false)
-	draw.circle(hx - 3, hy - 1, 1.6, C.redHi)
-	draw.circle(hx + 3, hy - 1, 1.6, C.redHi)
-	draw.line(x - e.r * 0.45, y + e.r * 0.4, x - e.r * 0.45 + dx / d * 13, y + e.r * 0.4 + dy / d * 13, 2, C.oliveHi)
-	draw.line(x + e.r * 0.45, y + e.r * 0.4, x + e.r * 0.45 + dx / d * 13, y + e.r * 0.4 + dy / d * 13, 2, C.oliveHi)
+	if e.state == "windup" then
+		lean = -7 * f
+		body = 0xa9573f
+	elseif e.state == "lunge" then
+		lean = 9 * f
+	end
+	draw.ellipse(x, feet - 2, 18, 5, {color = 0x0b0907})
+	draw.line(x - 8 + lean, y + 6, x - 11 + lean, feet, 4, C.ink2)
+	draw.line(x + 8 + lean, y + 6, x + 11 + lean, feet, 4, C.ink2)
+	draw.ellipse(x + lean, y + 2, e.r, e.r * 0.85, {color = body, stroke = C.ink2, width = 2})
+	local hx, hy = x + lean + f * (e.r * 0.82), y - 5
+	draw.circle(hx, hy, 9, flash and C.parch2 or C.oliveHi)
+	draw.circle(hx, hy, 9, C.ink2, false)
+	draw.circle(hx + f * 3, hy - 1, 1.8, C.redHi)
+	draw.line(x + lean + f * 6, y + 4, x + lean + f * 24, y + 12, 3, C.oliveHi)
+	if e.state == "windup" then
+		draw.poly(hx, hy - 28, 4, 8, {color = C.redHi, rot = 45})
+		draw.circle(hx, hy - 28, 12, C.redHi, false)
+	end
+	if e.spawn_t > 0 then
+		draw.circle(x, y, e.r * (1.4 - 0.45 * (1 - e.spawn_t / 0.45)), C.ink3, false)
+	end
 	if e.hp < e.max then
-		draw.rect(x - 15, y - e.r - 13, 30, 5, C.ink)
-		draw.rect(x - 15, y - e.r - 13, 30 * max(0, e.hp) / e.max, 5, C.redHi)
+		draw.rect(x - 15, y - e.r - 18, 30, 5, C.ink)
+		draw.rect(x - 15, y - e.r - 18, 30 * max(0, e.hp) / e.max, 5, C.redHi)
 	end
 end
 
 local function draw_spirit(sim, e)
 	local x, y = e.x, e.y
 	if e.spawn_t > 0 then
-		local k = 1 - e.spawn_t / 0.45
-		draw.circle(x, y, e.r * (1.4 - 0.45 * k), C.ink3, false)
+		draw.circle(x, y, e.r * (1.4 - 0.45 * (1 - e.spawn_t / 0.45)), C.ink3, false)
 		return
 	end
 	local pul = sin(sim.time * 3 + e.phase) * 1.4
@@ -283,9 +277,9 @@ local function draw_spirit(sim, e)
 	-- hollow: outline only, no fill, no shadow
 	draw.circle(x, y, r, col, false)
 	draw.circle(x, y, r * 0.58, C.spiritDim, false)
-	draw.line(x - 6, y + r - 2, x - 9, y + r + 9, 2, col)
-	draw.line(x, y + r - 2, x, y + r + 11, 2, col)
-	draw.line(x + 6, y + r - 2, x + 9, y + r + 9, 2, col)
+	draw.line(x - 6, y + r - 2, x - 9, y + r + 10, 2, col)
+	draw.line(x, y + r - 2, x, y + r + 12, 2, col)
+	draw.line(x + 6, y + r - 2, x + 9, y + r + 10, 2, col)
 	draw.circle(x - 4.5, y - 2, 2.2, C.lapisHi)
 	draw.circle(x + 4.5, y - 2, 2.2, C.lapisHi)
 	if e.flash > 0 then
@@ -298,7 +292,7 @@ local function draw_swing(sim)
 	local sw = pl.swing
 	if not sw then return end
 	local half = rad(D.CROSS.arc) * 0.5
-	local r1, r2 = 20, D.CROSS.reach + 14
+	local r1, r2 = 20, sw.def.reach + 14
 	local function wedge(a0, a1, col, rr)
 		if a1 - a0 < 0.03 then return end
 		local pts = {}
@@ -313,18 +307,14 @@ local function draw_swing(sim)
 	end
 	local t = sw.t
 	if t < sw.w then
-		-- raise: the cross is drawn back, a thin glint shows the coming arc
-		local a = sw.dir - half * 0.85
+		local a = sw.dir - half * 0.85 * (sw.mode == "up" and -1 or (pl.facing or 1))
 		draw.line(pl.x + cos(a) * r1, pl.y + sin(a) * r1, pl.x + cos(a) * r2, pl.y + sin(a) * r2, 3, C.parch1)
 	elseif t < sw.w + sw.a then
-		-- sweep: crescent grows behind the leading edge
 		local prog = (t - sw.w) / sw.a
-		local head = -half + rad(D.CROSS.arc) * prog
-		wedge(sw.dir - half - 0.10, sw.dir + head + 0.10, 0xe8d7aa, r2)
-		local ah = sw.dir + head
-		draw.line(pl.x + cos(ah) * r1, pl.y + sin(ah) * r1, pl.x + cos(ah) * r2, pl.y + sin(ah) * r2, 5, C.goldHi)
+		local head = sw.dir - half + rad(D.CROSS.arc) * prog
+		wedge(sw.dir - half - 0.10, head + 0.10, 0xe8d7aa, r2)
+		draw.line(pl.x + cos(head) * r1, pl.y + sin(head) * r1, pl.x + cos(head) * r2, pl.y + sin(head) * r2, 5, C.goldHi)
 	else
-		-- settle: fading arc
 		local k = 1 - (t - sw.w - sw.a) / max(0.001, sw.r)
 		if k > 0.3 then
 			wedge(sw.dir - half, sw.dir + half, 0x8a7a5a, r2 * (0.75 + 0.25 * k))
@@ -334,23 +324,37 @@ end
 
 local function draw_player(sim)
 	local pl = sim.player
-	if pl.iframe > 0 and floor(sim.time * 24) % 2 == 0 then return end
 	local x, y = pl.x, pl.y
-	local aim = (pl.swing and pl.swing.dir) or pl.aim
+	local feet = y + SIDE.half_h
+	if pl.roll_t > 0 then
+		draw.ellipse(x, feet - 3, 20, 6, {color = 0x0b0907})
+		draw.circle(x, y + 5, 15, C.ink2)
+		draw.circle(x, y + 5, 15, C.parch0, false)
+		draw.line(x - 8, y + 2, x + 8, y + 8, 3, C.gold)
+		return
+	end
+	if pl.iframe > 0 and floor(sim.time * 24) % 2 == 0 then return end
+	local f = pl.facing or 1
+	local aim = (pl.swing and pl.swing.dir) or ((f > 0) and 0 or math.pi)
 	local ax, ay = cos(aim), sin(aim)
-	draw.ellipse(x, y + 15, 14, 6, {color = 0x0b0907})
-	fill_poly({{x - 12, y + 15}, {x + 12, y + 15}, {x + 8, y - 7}, {x - 8, y - 7}}, C.ink2)
-	draw.line(x - 12, y + 15, x + 12, y + 15, 2, C.parch0)
-	draw.circle(x, y - 10, 8, C.ink2)
-	draw.circle(x, y - 10, 8, C.parch0, false)
-	draw.circle(x - 2 + ax * 2, y - 10 + ay * 1.5, 1.5, C.parch2)
-	draw.circle(x + 2 + ax * 2, y - 10 + ay * 1.5, 1.5, C.parch2)
-	local hx, hy = x + ax * 13, y + ay * 13
-	local tx, ty = x + ax * 30, y + ay * 30
+	draw.ellipse(x, feet - 2, 16, 5, {color = 0x0b0907})
+	-- cloak in three-quarter side view
+	fill_poly({{x - 12, feet}, {x + 12 * f, feet}, {x + 8 * f, y - 8}, {x - 8 * f, y - 8}}, C.ink2)
+	draw.line(x - 12, feet, x + 12 * f, feet, 2, C.parch0)
+	-- hood
+	draw.circle(x + 2 * f, y - 12, 8, C.ink2)
+	draw.circle(x + 2 * f, y - 12, 8, C.parch0, false)
+	draw.circle(x + 5 * f, y - 12, 1.6, C.parch2)
+	-- cross held toward aim
+	local hx, hy = x + ax * 12, y - 2 + ay * 12
+	local tx, ty = x + ax * 30, y - 2 + ay * 30
 	draw.line(hx, hy, tx, ty, 4, C.gold)
 	local nx, ny = -ay, ax
 	local mx, my = hx + (tx - hx) * 0.62, hy + (ty - hy) * 0.62
 	draw.line(mx - nx * 8, my - ny * 8, mx + nx * 8, my + ny * 8, 4, C.goldHi)
+	if not pl.on_ground then
+		draw.line(x - 10 * f, feet - 4, x - 15 * f, feet + 3, 2, C.parch0)
+	end
 end
 
 local function draw_fx(sim)
@@ -368,38 +372,45 @@ local function draw_fx(sim)
 	end
 end
 
+local function draw_puddle(pd)
+	local r = pd.r
+	draw.ellipse(pd.x, pd.y - 3, r, 10, {stroke = C.lapis, width = 3})
+	draw.ellipse(pd.x, pd.y - 3, r * 0.62, 6, {stroke = C.lapisHi, width = 2})
+end
+
 function M.draw()
 	local sim = S
 	if not sim then return end
 	local vw, vh = view.size()
 	local cx, cy = camera.pos()
 	draw.rect(cx - vw * 0.5, cy - vh * 0.5, vw, vh, C.ink)
-	draw_tiles(sim)
-	for _, r in ipairs(sim.rooms) do
-		if in_view(r.center_x, r.center_y, 420) then draw_window(r) end
+	draw_background(sim, cx, cy, vw, vh)
+	draw_tiles(sim, cx, cy, vw, vh)
+	draw_barrier(sim)
+	-- props
+	if math.abs(sim.angel.x - cx) < vw * 0.5 + 160 then draw_angel(sim.angel) end
+	for _, f in ipairs(sim.fonts) do
+		if math.abs(f.x - cx) < vw * 0.5 + 120 then draw_font(f) end
 	end
-	draw_door_seals(sim)
-	for _, r in ipairs(sim.rooms) do
-		if in_view(r.center_x, r.center_y, 420) then
-			if r.type == "font" and r.font and in_view(r.font.x, r.font.y, 120) then
-				draw_font(r.font)
-			elseif r.type == "angel" and r.angel and in_view(r.angel.x, r.angel.y, 140) then
-				draw_angel(r.angel)
-			elseif r.type == "exit" and r.gate and in_view(r.gate.x, r.gate.y, 160) then
-				draw_gate(r)
-			end
+	if math.abs(sim.door_x - cx) < vw * 0.5 + 160 then draw_door(sim) end
+	for _, pd in ipairs(sim.puddles) do
+		if math.abs(pd.x - cx) < vw * 0.5 + 140 then draw_puddle(pd) end
+	end
+	for _, w in ipairs(sim.wisps) do
+		if math.abs(w.x - cx) < vw * 0.5 + 80 then
+			draw.circle(w.x, w.y, 5, C.gold)
+			draw.circle(w.x, w.y, 8 + sin(time.elapsed * 6 + w.age * 5) * 1.2, C.goldHi, false)
 		end
 	end
-	draw_puddles(sim)
-	draw_wisps(sim)
 	for _, e in ipairs(sim.enemies) do
-		if not e.dead and in_view(e.x, e.y, 80) then
+		if not e.dead and math.abs(e.x - cx) < vw * 0.5 + 120 then
 			if e.kind == "ghoul" then draw_ghoul(sim, e) else draw_spirit(sim, e) end
 		end
 	end
 	for _, p in ipairs(sim.projectiles) do
 		draw.circle(p.x, p.y, 6, C.lapisHi)
 		draw.circle(p.x, p.y, 6, C.ink2, false)
+		draw.circle(p.x - p.vx * 0.02, p.y - p.vy * 0.02, 3, C.lapis)
 	end
 	draw_swing(sim)
 	draw_player(sim)
@@ -419,14 +430,15 @@ end
 
 local function draw_title(sim, vw, vh)
 	ui.rect(0, 0, vw, vh, C.ink, 190)
-	ui.text_center(D.TITLE, vw * 0.5, vh * 0.16, 50, C.goldHi)
-	ui.text_center("A PENITENT ROGUELIKE", vw * 0.5, vh * 0.16 + 68, 20, C.parch1)
-	ui.text_center("Three floors. Three sins. One gate.", vw * 0.5, vh * 0.4, 30, C.paper2)
-	ui.text_center("Undo what you did.", vw * 0.5, vh * 0.4 + 44, 30, C.paper2)
-	ui.text_center("The cross breaks bone. Only holy water touches what has no body.", vw * 0.5, vh * 0.58, 20, C.parch1)
-	ui.text_center("WASD move  ·  MOUSE aim  ·  LMB / O cross  ·  RMB / P holy water  ·  E speak, drink, descend", vw * 0.5, vh * 0.58 + 34, 20, C.parch1)
+	ui.text_center(D.TITLE, vw * 0.5, vh * 0.13, 50, C.goldHi)
+	ui.text_center("A PENITENT ROGUELIKE", vw * 0.5, vh * 0.13 + 68, 20, C.parch1)
+	ui.text_center("Three biomes. Three sins. One gate.", vw * 0.5, vh * 0.36, 30, C.paper2)
+	ui.text_center("Undo what you did.", vw * 0.5, vh * 0.36 + 44, 30, C.paper2)
+	ui.text_center("The cross breaks bone. Only holy water touches what has no body.", vw * 0.5, vh * 0.54, 20, C.parch1)
+	ui.text_center("A/D move  ·  SPACE jump  ·  SHIFT or K roll  ·  S + SPACE drop through planks  ·  E interact", vw * 0.5, vh * 0.54 + 32, 20, C.parch1)
+	ui.text_center("O or LMB cross  (hold W + O to swing up)  ·  P or RMB holy water", vw * 0.5, vh * 0.54 + 60, 20, C.parch1)
 	if floor(time.elapsed * 1.6) % 2 == 0 then
-		ui.text_center("ENTER  or  CLICK  —  BEGIN A PENANCE", vw * 0.5, vh * 0.76, 30, C.gold)
+		ui.text_center("ENTER  or  CLICK  —  BEGIN A PENANCE", vw * 0.5, vh * 0.78, 30, C.gold)
 	end
 	ui.text_center("seed " .. sim.seed, vw * 0.5, vh - 30, 10, C.parch0)
 	if ui.button(ui.id("title_start"), 0, vh * 0.45, vw, vh * 0.55) then pending.start = true end
@@ -435,7 +447,7 @@ end
 local function draw_hud(sim, vw, vh)
 	local xr = vw - 24
 	local y = 16
-	local fl = "FLOOR " .. D.FLOOR_NUM[sim.floor_idx] .. "  ·  " .. D.FLOOR_NAMES[sim.floor_idx]
+	local fl = "BIOME " .. D.FLOOR_NUM[sim.floor_idx] .. "  ·  " .. D.FLOOR_NAMES[sim.floor_idx]
 	ui.text(fl, xr - tw(fl, 20), y, 20, C.parch1)
 
 	local yy = y + 32
@@ -461,7 +473,6 @@ local function draw_hud(sim, vw, vh)
 	local s_txt = "SOULS " .. sim.souls
 	ui.text(s_txt, bx0 - 22 - tw(s_txt, 20), yy - 2, 20, C.gold)
 
-	-- sin slip
 	local sw, sh = 700, 58
 	local sx, sy = (vw - sw) * 0.5, vh - sh - 18
 	panel(sx, sy, sw, sh, C.paper, C.paperEdge)
@@ -472,14 +483,13 @@ local function draw_hud(sim, vw, vh)
 	local pr = R.prompt(sim)
 	if pr then ui.text_center(pr, vw * 0.5, vh - sh - 62, 20, C.parch2) end
 	if sim.msg and sim.msg_t > 0 then
-		ui.text_center(sim.msg, vw * 0.5, vh * 0.17, 30, C.goldHi)
+		ui.text_center(sim.msg, vw * 0.5, vh * 0.15, 30, C.goldHi)
 	end
 end
 
 local function draw_angel_panel(sim, vw, vh)
-	local r = sim.room
-	if not r or not r.angel then return end
-	local a = r.angel
+	local a = sim.angel
+	if not a then return end
 	ui.rect(0, 0, vw, vh, C.ink, 175)
 	local pw, ph = 880, 500
 	local px, py = (vw - pw) * 0.5, (vh - ph) * 0.5
@@ -552,7 +562,7 @@ local function draw_end_panel(sim, vw, vh, won)
 		if ui.button(ui.id("win_restart"), px, py, pw, ph) then pending.restart = true end
 	else
 		ui.text_center("YOU DIE IN YOUR SIN.", vw * 0.5, py + 24, 40, C.red)
-		ui.text_center("FLOOR " .. D.FLOOR_NUM[sim.floor_idx] .. "  ·  " .. D.FLOOR_NAMES[sim.floor_idx] .. "  ·  " .. fmt_time(sim.time), vw * 0.5, py + 96, 20, C.inkText)
+		ui.text_center("BIOME " .. D.FLOOR_NUM[sim.floor_idx] .. "  ·  " .. D.FLOOR_NAMES[sim.floor_idx] .. "  ·  " .. fmt_time(sim.time), vw * 0.5, py + 96, 20, C.inkText)
 		ui.text_center("KILLS " .. sim.stats.kills .. "   ·   SOULS LEFT " .. sim.souls .. "   ·   SEED " .. sim.seed, vw * 0.5, py + 134, 20, C.inkTextDim)
 		ui.text_center("R  or  CLICK  —  rise again", vw * 0.5, py + 284, 30, C.inkText)
 		if ui.button(ui.id("lose_restart"), px, py, pw, ph) then pending.restart = true end
@@ -580,14 +590,12 @@ end
 -- input + update
 -- --------------------------------------------------------------------------
 local function read_inp()
-	local mx, my = input.mouse()
-	local vw, vh = view.size()
-	local cx, cy = camera.pos()
 	return {
-		mx = mx - vw * 0.5 + cx,
-		my = my - vh * 0.5 + cy,
 		move_x = input.axis("move_x"),
 		move_y = input.axis("move_y"),
+		jump_pressed = input.pressed("jump"),
+		jump_held = input.down("jump"),
+		roll_pressed = input.pressed("roll"),
 		cross = input.down("cross"),
 		cross_pressed = input.pressed("cross"),
 		water = input.pressed("water"),
@@ -602,7 +610,6 @@ local function read_inp()
 end
 
 function M.update(self, dt)
-	-- loom passes the module table first (self, dt); direct calls pass only dt
 	if type(self) == "number" then dt = self end
 	dt = dt or (1 / 60)
 	local sim = S
@@ -632,18 +639,24 @@ function M.update(self, dt)
 	end
 
 	sim = S
-	local r = sim.room
-	if r then camera.follow(r.center_x, r.center_y, 1) end
-	if sim.shake > 0.15 then camera.shake(sim.shake) end
+	-- camera: one screen tall, horizontal lookahead, clamped to the biome
+	local s2 = S
+	if s2 then
+		local r_ = s2
+		local tx, ty = cam_target(r_)
+		camera.follow(tx, ty, 1)
+		if r_.shake > 0.15 then camera.shake(r_.shake) end
+	end
 end
 
 function M.init()
-	package.path = package.path .. ";res/game/?.lua;"
 	input.bind{
 		move_x = {pos = {"key.d", "key.right"}, neg = {"key.a", "key.left"}},
 		move_y = {pos = {"key.s", "key.down"}, neg = {"key.w", "key.up"}},
-		cross = {"mouse.left", "key.o"},
-		water = {"mouse.right", "key.p"},
+		jump = {"key.space"},
+		roll = {"key.shift", "key.k"},
+		cross = {"key.o", "mouse.left"},
+		water = {"key.p", "mouse.right"},
 		interact = {"key.e"},
 		confirm = {"key.enter", "key.space"},
 		restart = {"key.r"},
@@ -661,8 +674,5 @@ end
 
 -- test / tool hooks
 function M._sim() return S end
-function M._set_state(st)
-	R.debug_state(S, st)
-end
 
 return M
