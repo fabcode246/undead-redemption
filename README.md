@@ -1,16 +1,10 @@
-# Undead Redemption
+# Undead Redemption — dead-cells branch (side-view)
 
-A repent roguelike for the **Undo Something** theme — theme tie-in: your sin
-ledger has three lines, every floor you clear strikes one, and the run ends with
-"YOUR SIN IS UNDONE".
+The same repent roguelike, rebuilt as a side-scrolling action platformer in the
+spirit of Dead Cells (theme: **Undo Something** — three sins on the ledger, one
+struck per biome, "YOUR SIN IS UNDONE" after the third gate).
 
-You are a sinner with a cross used as a bat and three bottles of holy water,
-descending three generated floors of a dead cathedral. Ghouls are solid — the
-cross breaks them. Spirits are hollow: they walk through walls and through you,
-and the cross passes straight through them. Only holy water can exorcise a
-spirit, and a spirit leaves a soul behind. Trade souls to an angel for one of
-three gifts. Clear the third gate and it is finished. Die and you die in your
-sin.
+Branch map: `main` keeps the top-down room build; `dead-cells` is this one.
 
 Built on the local [loom](../loom) engine (Odin + raylib, Lua game layer).
 
@@ -18,54 +12,63 @@ Built on the local [loom](../loom) engine (Odin + raylib, Lua game layer).
 
     ln -sfn ../loom/build/loom build/loom      # once
     ./run.sh                                    # uses DISPLAY=:0 (WSLg is fine)
-
-    UR_SEED=1234 ./run.sh                       # replay an exact dungeon
-    UR_STATE=play|angel|win|lose ./run.sh       # jump straight to a screen
-    LOOM_HUD=0 ./run.sh                         # hide engine debug block
+    UR_SEED=1234 ./run.sh                       # replay an exact run
+    UR_STATE=play|angel|win|lose ./run.sh       # jump to a screen
+    lua tests/smoke.lua                         # 43 pure-sim checks, no engine
 
 ## Controls
 
-    WASD / arrows     move
-    mouse             aim
-    LMB  or  O        swing the cross (ghouls only)
-    RMB  or  P        throw holy water (ghouls a little, spirits a lot)
-    E                 speak to the angel / drink from the font / descend the gate
-    LEFT / RIGHT (A/D) choose a gift in the angel panel
-    ENTER / SPACE / click   begin, take the selected gift
-    R  or click       new penance after death / victory
+    A / D  or  arrows      run
+    SPACE                  jump (hold higher; coyote + buffer included)
+    S + SPACE              drop through a one-way plank
+    SHIFT  or  K           roll (i-frames 0.22 s, passes through enemies)
+    O  or  LMB             cross: light swing, then heavy combo swing
+    W + O                  swing the cross upward
+    P  or  RMB             holy water: lobbed arc, splashes on landing
+    S + P                  short toss at your feet
+    E                      speak to the angel / drink from the font / take the gate
+    LEFT / RIGHT (A/D)     choose a gift in the angel panel
+    ENTER / SPACE / click  begin, take the selected gift
+    R  or  click           new penance after death / victory
 
-## The loop
+## What changed from the top-down build
 
-- Three floors: 9 / 10 / 11 rooms on a 7x7 cell grid, seeded. Start room is
-  safe; every other combat room seals its doors when you enter and opens them
-  when its wave is dead. The exit room's gate (top centre) takes you down; the
-  floor 3 gate ends the run.
-- Ghoul (olive, solid): 4 HP, two cross hits. Collides with walls, pillars and
-  you.
-- Spirit (hollow outline, no shadow): 4 HP, drifts through pillars, walls and
-  you. Cross damage = 0. One bottle of water kills it; on death it drops a
-  golden soul wisp.
-- Cross: 0.42 s cooldown, 110° arc, 52 px reach, 2 dmg to ghouls only.
-- Holy water: 3 bottles, splash radius 56 px, 4 dmg to spirits, 2 dmg to
-  ghouls. Bottles refill only at a font (2 per floor, one use each).
-- Angel: 1 per floor in a safe room. E opens the panel: 3 distinct generated
-  offers, cost 4 / 5 / 6 souls on floors 1 / 2 / 3, one gift per angel you can
-  come back later if you are short.
-- Ten upgrades: Zeal, Quick Hands, Deeper Vessel, Isaiah's Reach, Sandals,
-  Weight of the Spirit, Soul Draw, Transfiguration, Second Baptism,
-  Consecration.
-- Death is permanent; a new run rolls a new seed. No meta-progression.
+- One continuous generated biome per floor (156 / 172 / 188 tiles wide, one
+  screen tall): ground slabs with 2-tile pits, one-way planks on rows 9/7/5,
+  a safe start, 2 fonts, 1 angel, roamers, and a sealed exit arena before the
+  gate at the far right.
+- Platformer body: gravity 1600, run 220 px/s, jump 640 (about 128 px apex),
+  coyote 0.10 s, jump buffer 0.14 s, variable jump height, roll 340 px/s for
+  0.32 s with 0.22 s i-frames and a 0.50 s tail cooldown, S+SPACE drop-through.
+- Cross is facing-based (no mouse aim; mouse only for menus):
+  light swing 0.05 / 0.09 / 0.10 s, 2 dmg, 60 px reach, 430 knockback;
+  heavy follow-up 0.07 / 0.11 / 0.14 s, 3 dmg, 68 px reach, 780 knockback,
+  0.34 s stun.  W + O swings up.  Light+heavy kills a ghoul.  Spirits stay
+  immune — hollow, fly through everything, cross passes through.
+- Holy water is now a lobbed arc (vx 330, vy -300, gravity 1200): lands about
+  180 px ahead when thrown from the ground; S + P is a short toss that bursts
+  right in front.  3 bottles, splash 56 px (4 dmg spirits, 2 dmg ghouls),
+  refilled only at a font.  Souls drift down to the floor after an air kill.
+- Ghouls are walkers with gravity: patrol, chase within 430 x 180 px, 0.42 s
+  wind-up (red diamond telegraph) then a 0.2 s lunge, 0.45 s recovery, 1 s
+  cooldown.  Roll through the lunge or jump over it.
+- Spawns per biome: ghouls 9 / 12 / 15, spirits 5 / 7 / 9, plus the arena wave
+  (2 ghouls + 1 spirit, then 3 + 2).  Crossing the arena line seals the gate
+  with a barrier; killing every arena enemy opens it and the exit door.
+- Pits cost 1 HP and spit you back to the last solid ground.
+- Angels, fonts, souls, 10 upgrades, sin ledger, win/lose, seed system and the
+  palette/UI carried over from the top-down build.
 
 ## Files
 
-    res/game/data.lua      every tunable number, colour, name and word list
-    res/game/rng.lua       seeded Park-Miller PRNG (no math.random in the sim)
-    res/game/mapgen.lua    cells -> rooms, corridors, walls, pillars, props, spawns
-    res/game/rules.lua     the whole simulation, pure Lua, deterministic
-    res/game/main.lua      loom host hooks, input, rendering, UI
-    shots/                 screenshots taken with --shot
+    res/game/data.lua      side-view physics, swing tables, enemy stats, words
+    res/game/rng.lua       seeded Park-Miller PRNG
+    res/game/mapgen.lua    biome generator + reachability validation
+    res/game/rules.lua     side-view simulation (pure Lua, deterministic)
+    res/game/main.lua      loom hooks, input, renderer, UI
+    tests/smoke.lua        pure-sim smoke checks (43)
+    shots/                 screenshots
 
-## Deliberately not in v1
+## Deliberately not in v2 yet
 
-No audio, no boss entity, no extra enemy types, no save/meta-progression,
-no gamepad, no test suite yet.
+No audio, no boss, no permanent unlocks, no extra weapons, no save.
