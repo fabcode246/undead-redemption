@@ -295,29 +295,49 @@ end
 
 local function draw_swing(sim)
 	local pl = sim.player
-	if pl.swing_t <= 0 then return end
-	local k = pl.swing_t / D.CROSS.anim
-	if k < 0.35 then return end
+	local sw = pl.swing
+	if not sw then return end
 	local half = rad(D.CROSS.arc) * 0.5
-	local r1, r2 = 18, D.CROSS.reach + 14
-	local pts = {}
-	pts[#pts + 1] = {pl.x + cos(pl.swing_dir - half) * r1, pl.y + sin(pl.swing_dir - half) * r1}
-	local steps = 6
-	for i = 0, steps do
-		local a = pl.swing_dir - half + (2 * half) * (i / steps)
-		pts[#pts + 1] = {pl.x + cos(a) * r2, pl.y + sin(a) * r2}
+	local r1, r2 = 20, D.CROSS.reach + 14
+	local function wedge(a0, a1, col, rr)
+		if a1 - a0 < 0.03 then return end
+		local pts = {}
+		pts[#pts + 1] = {pl.x + cos(a0) * r1, pl.y + sin(a0) * r1}
+		local steps = 7
+		for i = 0, steps do
+			local a = a0 + (a1 - a0) * (i / steps)
+			pts[#pts + 1] = {pl.x + cos(a) * rr, pl.y + sin(a) * rr}
+		end
+		pts[#pts + 1] = {pl.x + cos(a1) * r1, pl.y + sin(a1) * r1}
+		fill_poly(pts, col)
 	end
-	pts[#pts + 1] = {pl.x + cos(pl.swing_dir + half) * r1, pl.y + sin(pl.swing_dir + half) * r1}
-	fill_poly(pts, 0xcbb689)
-	draw.line(pl.x + cos(pl.swing_dir) * r1, pl.y + sin(pl.swing_dir) * r1,
-		pl.x + cos(pl.swing_dir) * r2, pl.y + sin(pl.swing_dir) * r2, 4, C.goldHi)
+	local t = sw.t
+	if t < sw.w then
+		-- raise: the cross is drawn back, a thin glint shows the coming arc
+		local a = sw.dir - half * 0.85
+		draw.line(pl.x + cos(a) * r1, pl.y + sin(a) * r1, pl.x + cos(a) * r2, pl.y + sin(a) * r2, 3, C.parch1)
+	elseif t < sw.w + sw.a then
+		-- sweep: crescent grows behind the leading edge
+		local prog = (t - sw.w) / sw.a
+		local head = -half + rad(D.CROSS.arc) * prog
+		wedge(sw.dir - half - 0.10, sw.dir + head + 0.10, 0xe8d7aa, r2)
+		local ah = sw.dir + head
+		draw.line(pl.x + cos(ah) * r1, pl.y + sin(ah) * r1, pl.x + cos(ah) * r2, pl.y + sin(ah) * r2, 5, C.goldHi)
+	else
+		-- settle: fading arc
+		local k = 1 - (t - sw.w - sw.a) / max(0.001, sw.r)
+		if k > 0.3 then
+			wedge(sw.dir - half, sw.dir + half, 0x8a7a5a, r2 * (0.75 + 0.25 * k))
+		end
+	end
 end
 
 local function draw_player(sim)
 	local pl = sim.player
 	if pl.iframe > 0 and floor(sim.time * 24) % 2 == 0 then return end
 	local x, y = pl.x, pl.y
-	local ax, ay = cos(pl.aim), sin(pl.aim)
+	local aim = (pl.swing and pl.swing.dir) or pl.aim
+	local ax, ay = cos(aim), sin(aim)
 	draw.ellipse(x, y + 15, 14, 6, {color = 0x0b0907})
 	fill_poly({{x - 12, y + 15}, {x + 12, y + 15}, {x + 8, y - 7}, {x - 8, y - 7}}, C.ink2)
 	draw.line(x - 12, y + 15, x + 12, y + 15, 2, C.parch0)
@@ -569,6 +589,7 @@ local function read_inp()
 		move_x = input.axis("move_x"),
 		move_y = input.axis("move_y"),
 		cross = input.down("cross"),
+		cross_pressed = input.pressed("cross"),
 		water = input.pressed("water"),
 		interact = input.pressed("interact"),
 		confirm = input.pressed("confirm"),

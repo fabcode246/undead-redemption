@@ -36,7 +36,14 @@ end
 -- derived stats
 -- --------------------------------------------------------------------------
 function R.cross_dmg(sim) return D.CROSS.dmg + sim.up.zeal end
-function R.swing_cd(sim) return max(0.26, D.CROSS.cd - 0.08 * sim.up.quick) end
+function R.cross_times(sim)
+	local rec = max(D.CROSS.quick_min, D.CROSS.recover - D.CROSS.quick_recover * sim.up.quick)
+	return D.CROSS.windup, D.CROSS.active, rec
+end
+function R.swing_cd(sim)
+	local w, a, r = R.cross_times(sim)
+	return w + a + r
+end
 function R.max_bottles(sim) return D.WATER.max + sim.up.vessel end
 function R.splash_r(sim) return D.WATER.radius + 14 * sim.up.reach end
 function R.speed(sim) return D.PLAYER.speed * (1 + 0.12 * sim.up.sandals) end
@@ -274,9 +281,11 @@ function R.load_floor(sim, fi)
 	local pl = sim.player
 	pl.x, pl.y = sr.center_x, sr.center_y
 	pl.iframe = 0.5
-	pl.swing_t = 0
+	pl.swing = nil
+	pl.swing_buf = 0
 	pl.swing_cd = 0
 	pl.throw_cd = 0
+	sim.hitstop = 0
 end
 
 function R.make_sim(seed)
@@ -292,6 +301,7 @@ function R.make_sim(seed)
 		fx = {},
 		shake = 0,
 		dry_flash = 0,
+		hitstop = 0,
 		angel_sel = 1,
 		msg = nil,
 		msg_t = 0,
@@ -307,7 +317,7 @@ function R.make_sim(seed)
 	sim.max_hp = D.PLAYER.hp
 	sim.bottles = D.WATER.max
 	sim.baptism_used = false
-	sim.player = {x = 0, y = 0, aim = 0, iframe = 0, swing_t = 0, swing_dir = 0, swing_cd = 0, throw_cd = 0}
+	sim.player = {x = 0, y = 0, aim = 0, iframe = 0, swing = nil, swing_buf = 0, swing_cd = 0, throw_cd = 0}
 	R.load_floor(sim, 1)
 	return sim
 end
@@ -361,28 +371,68 @@ end
 
 function R.do_swing(sim, angle)
 	local pl = sim.player
-	pl.swing_cd = R.swing_cd(sim)
-	pl.swing_t = D.CROSS.anim
-	pl.swing_dir = angle
+	local w, a, r = R.cross_times(sim)
 	local half = math.rad(D.CROSS.arc) * 0.5
-	local reach = D.CROSS.reach
-	local hitany = false
+	-- light aim assist: snap to the nearest ghoul in a 30 degree cone within reach + margin
+	local best, best_da = nil, math.rad(D.CROSS.assist_cone)
 	for _, e in ipairs(sim.enemies) do
 		if e.kind == "ghoul" and not e.dead and e.spawn_t <= 0 then
 			local dx, dy = e.x - pl.x, e.y - pl.y
 			local d = sqrt(dx * dx + dy * dy)
-			if d <= reach + e.r and abs(angdiff(atan(dy, dx), angle)) <= half then
-				hitany = true
-				R.damage_enemy(sim, e, R.cross_dmg(sim), dx, dy)
-				local kb = D.CROSS.kb * ((sim.up.weight > 0) and 1.5 or 1)
-				local dd = (d > 0.01) and d or 1
-				e.kx, e.ky = dx / dd * kb, dy / dd * kb
-				e.stun = (sim.up.weight > 0) and 0.5 or 0.12
+			if d <= D.CROSS.reach + e.r + D.CROSS.assist_margin then
+				local da = abs(angdiff(atan(dy, dx), angle))
+				if da <= best_da then
+					best_da = da
+					best = atan(dy, dx)
+				end
 			end
 		end
 	end
-	if hitany then sim.shake = max(sim.shake, 2.5) end
-	return hitany
+	if best then angle = best end
+	pl.swing = {t = 0, w = w, a = a, r = r, dur = w + a + r, dir = angle, hit = {}, any = false}
+	pl.swing_cd = w + a + r
+	return true
+end
+
+-- advance the swing: raise (w), sweep (a) with a short lunge, then settle (r).
+-- Damage is dealt while the crescent passes over a ghoul, once per swing per ghoul.
+function R.update_swing(sim, dt)
+	local pl = sim.player
+	local sw = pl.swing
+	if not sw then return end
+	sw.t = sw.t + dt
+	local t = sw.t
+	if t >= sw.w and t < sw.w + sw.a then
+		local prog = (t - sw.w) / sw.a
+		local half = math.rad(D.CROSS.arc) * 0.5
+		local lunge = D.CROSS.lunge / sw.a
+		pl.x, pl.y = R.move_box(sim, pl.x, pl.y, D.PLAYER.r * 0.8,
+			cos(sw.dir) * lunge * dt, sin(sw.dir) * lunge * dt)
+		local reach = D.CROSS.reach
+		local sweep_end = -half + math.rad(D.CROSS.arc) * prog + 0.12
+		for _, e in ipairs(sim.enemies) do
+			if e.kind == "ghoul" and not e.dead and e.spawn_t <= 0 and not sw.hit[e] then
+				local dx, dy = e.x - pl.x, e.y - pl.y
+				local d = sqrt(dx * dx + dy * dy)
+				if d <= reach + e.r then
+					local rel = angdiff(atan(dy, dx), sw.dir)
+					if rel >= -half - 0.12 and rel <= sweep_end then
+						sw.hit[e] = true
+						local dd = (d > 0.01) and d or 1
+						local kb = D.CROSS.kb * ((sim.up.weight > 0) and D.CROSS.weight_kb or 1)
+						e.kx, e.ky = dx / dd * kb, dy / dd * kb
+						e.stun = (sim.up.weight > 0) and D.CROSS.weight_stun or D.CROSS.stun
+						R.damage_enemy(sim, e, R.cross_dmg(sim), dx, dy)
+						sim.hitstop = max(sim.hitstop, D.CROSS.hitstop)
+						sim.shake = max(sim.shake, 3.5)
+						sim.fx[#sim.fx + 1] = {kind = "ring", x = e.x, y = e.y, r = 22, t = 0, dur = 0.12, color = D.C.goldHi}
+						sw.any = true
+					end
+				end
+			end
+		end
+	end
+	if t >= sw.dur then pl.swing = nil end
 end
 
 function R.do_water(sim, tx, ty)
@@ -515,13 +565,13 @@ local function update_enemies(sim, dt)
 						local sp = D.GHOUL.speed
 						local vx = ux * sp + e.kx + sx
 						local vy = uy * sp + e.ky + sy
-						e.kx = e.kx * math.exp(-12 * dt)
-						e.ky = e.ky * math.exp(-12 * dt)
+						e.kx = e.kx * math.exp(-D.CROSS.kb_decay * dt)
+						e.ky = e.ky * math.exp(-D.CROSS.kb_decay * dt)
 						e.x, e.y = R.move_box(sim, e.x, e.y, e.r * 0.78, vx * dt, vy * dt)
 					else
 						e.x, e.y = R.move_box(sim, e.x, e.y, e.r * 0.78, e.kx * dt, e.ky * dt)
-						e.kx = e.kx * math.exp(-12 * dt)
-						e.ky = e.ky * math.exp(-12 * dt)
+						e.kx = e.kx * math.exp(-D.CROSS.kb_decay * dt)
+						e.ky = e.ky * math.exp(-D.CROSS.kb_decay * dt)
 					end
 				else
 					-- spirit: hollow. Ignores tiles and bodies; bound to its room by rule.
@@ -658,11 +708,15 @@ end
 -- --------------------------------------------------------------------------
 local function play_update(sim, dt, inp)
 	local pl = sim.player
+	if sim.hitstop > 0 then
+		sim.hitstop = sim.hitstop - dt
+		return
+	end
 	sim.time = sim.time + dt
 	pl.iframe = max(0, pl.iframe - dt)
 	pl.swing_cd = max(0, pl.swing_cd - dt)
 	pl.throw_cd = max(0, pl.throw_cd - dt)
-	if pl.swing_t > 0 then pl.swing_t = max(0, pl.swing_t - dt) end
+	pl.swing_buf = max(0, (pl.swing_buf or 0) - dt)
 	sim.dry_flash = max(0, sim.dry_flash - dt)
 	if sim.msg_t > 0 then
 		sim.msg_t = max(0, sim.msg_t - dt)
@@ -682,9 +736,16 @@ local function play_update(sim, dt, inp)
 	local r = R.room_at(sim, pl.x, pl.y, 6)
 	if r and r.i ~= sim.current then R.enter_room(sim, r) end
 
-	if inp.cross and pl.swing_cd <= 0 then R.do_swing(sim, pl.aim) end
+	-- buffer the swing: pressing (or holding) fills a 0.15 s window that fires as
+	-- soon as the cross is ready, so the next swing starts the moment recovery ends
+	if inp.cross or inp.cross_pressed then pl.swing_buf = D.CROSS.buffer end
+	if pl.swing_buf > 0 and pl.swing_cd <= 0 and not pl.swing then
+		pl.swing_buf = 0
+		R.do_swing(sim, pl.aim)
+	end
 	if inp.water and pl.throw_cd <= 0 then R.do_water(sim, inp.mx, inp.my) end
 
+	R.update_swing(sim, dt)
 	update_enemies(sim, dt)
 	R.update_projectiles(sim, dt)
 	R.update_wisps(sim, dt)

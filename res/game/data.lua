@@ -31,7 +31,13 @@ D.C = {
 	glass = {0x2f5fb3, 0x9c2f2c, 0xd9a441, 0x4f7a4a, 0x6a3fa0},
 }
 D.PLAYER = {hp = 6, speed = 150, r = 13, iframe = 0.9}
-D.CROSS = {cd = 0.42, arc = 110, reach = 52, dmg = 2, kb = 240, anim = 0.16}
+D.CROSS = {
+	windup = 0.05, active = 0.10, recover = 0.12, -- phases: raise, sweep, settle
+	quick_recover = 0.04, quick_min = 0.06,
+	arc = 120, reach = 62, dmg = 2, lunge = 18, buffer = 0.15,
+	kb = 540, kb_decay = 9, stun = 0.22, weight_kb = 1.35, weight_stun = 0.6,
+	hitstop = 0.055, assist_cone = 30, assist_margin = 26,
+}
 D.GHOUL = {hp = 4, speed = 70, r = 15, dmg = 1}
 D.SPIRIT = {hp = 4, speed = 42, r = 14, dmg = 1, wobble = 22, freq = 2.2}
 D.WATER = {max = 3, range = 240, flight = 0.35, radius = 56, dmg_ghoul = 2, dmg_spirit = 4, cd = 0.45}
@@ -45,7 +51,7 @@ D.EXIT_EXTRA = 2
 
 D.UPGRADES = {
 	{id = "zeal", name = "ZEAL", desc = "Cross strikes harder. +1 damage.", max = 3},
-	{id = "quick", name = "QUICK HANDS", desc = "Swing again sooner. -0.08s cooldown.", max = 2},
+	{id = "quick", name = "QUICK HANDS", desc = "Swing again sooner. -0.04s recovery.", max = 2},
 	{id = "vessel", name = "DEEPER VESSEL", desc = "Carry one more holy water. Refilled.", max = 2},
 	{id = "reach", name = "ISAIAH'S REACH", desc = "Splash reaches further. +14 radius.", max = 2},
 	{id = "sandals", name = "SANDALS", desc = "Walk faster. +12% speed.", max = 2},
