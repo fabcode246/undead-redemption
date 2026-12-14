@@ -235,23 +235,47 @@ local function draw_ghoul(sim, e)
 	local feet = y + e.r
 	local f = e.face or 1
 	local flash = e.flash > 0
+	local v = e.variant or "ghoul"
 	local lean = 0
-	local body = flash and C.parch2 or C.olive
+	local body, head, limb
+	if v == "tank" then
+		body, head, limb = C.violet, C.violetHi, C.violetHi
+	elseif v == "runner" then
+		body, head, limb = C.runner, C.runnerHi, C.runnerHi
+	else
+		body, head, limb = C.olive, C.oliveHi, C.oliveHi
+	end
 	if e.state == "windup" then
 		lean = -7 * f
-		body = 0xa9573f
+		if v == "tank" then body = 0x8a4a86 elseif v == "runner" then body = 0xb8a03a else body = 0xa9573f end
 	elseif e.state == "lunge" then
 		lean = 9 * f
 	end
+	if flash then body, head, limb = C.parch2, C.parch2, C.parch2 end
+	local rh = (v == "runner") and e.r * 0.72 or e.r * 0.85
 	draw.ellipse(x, feet - 2, 18, 5, {color = 0x0b0907})
 	draw.line(x - 8 + lean, y + 6, x - 11 + lean, feet, 4, C.ink2)
 	draw.line(x + 8 + lean, y + 6, x + 11 + lean, feet, 4, C.ink2)
-	draw.ellipse(x + lean, y + 2, e.r, e.r * 0.85, {color = body, stroke = C.ink2, width = 2})
-	local hx, hy = x + lean + f * (e.r * 0.82), y - 5
-	draw.circle(hx, hy, 9, flash and C.parch2 or C.oliveHi)
-	draw.circle(hx, hy, 9, C.ink2, false)
+	draw.ellipse(x + lean, y + 2, e.r, rh, {color = body, stroke = C.ink2, width = 2})
+	if v == "tank" then
+		-- back plate ridges: sells the bulk
+		draw.ellipse(x + lean, y + 1, e.r * 0.62, rh * 0.55, {stroke = C.ink2, width = 2})
+		draw.line(x + lean - e.r * 0.5, y - 4, x + lean + e.r * 0.5, y - 4, 2, C.ink2)
+	end
+	local hx = x + lean + f * (e.r * 0.82)
+	local hy = y - ((v == "runner") and 3 or 5)
+	local hr = (v == "runner") and 7 or 9
+	draw.circle(hx, hy, hr, flash and C.parch2 or head)
+	draw.circle(hx, hy, hr, C.ink2, false)
 	draw.circle(hx + f * 3, hy - 1, 1.8, C.redHi)
-	draw.line(x + lean + f * 6, y + 4, x + lean + f * 24, y + 12, 3, C.oliveHi)
+	if v == "runner" then
+		-- swept-back ear spike and a speed line when it is on the move
+		fill_poly({{hx - f * 4, hy - 5}, {hx - f * 13, hy - 10}, {hx - f * 5, hy + 1}}, head)
+		if e.state == "chase" or e.state == "lunge" then
+			draw.line(x - f * (e.r + 6), y + 4, x - f * (e.r + 20), y + 4, 2, C.runnerHi)
+		end
+	end
+	draw.line(x + lean + f * 6, y + 4, x + lean + f * 24, y + 12, 3, limb)
 	if e.state == "windup" then
 		draw.poly(hx, hy - 28, 4, 8, {color = C.redHi, rot = 45})
 		draw.circle(hx, hy - 28, 12, C.redHi, false)
@@ -260,8 +284,8 @@ local function draw_ghoul(sim, e)
 		draw.circle(x, y, e.r * (1.4 - 0.45 * (1 - e.spawn_t / 0.45)), C.ink3, false)
 	end
 	if e.hp < e.max then
-		draw.rect(x - 15, y - e.r - 18, 30, 5, C.ink)
-		draw.rect(x - 15, y - e.r - 18, 30 * max(0, e.hp) / e.max, 5, C.redHi)
+		draw.rect(x - 18, y - e.r - 18, 36, 5, C.ink)
+		draw.rect(x - 18, y - e.r - 18, 36 * max(0, e.hp) / e.max, 5, C.redHi)
 	end
 end
 

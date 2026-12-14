@@ -131,9 +131,15 @@ function MG.generate(seed, floor_idx)
 	local font2_tx = find_ground(math.floor(W * 0.66), 16, arena_x0 - 8)
 	local exit_tx = W - 5
 
-	-- ghouls on the ground
-	local ghoul_n = D.SIDE.GHOULS[floor_idx] or D.SIDE.GHOULS[1]
+	-- ghouls on the ground: a per-biome mix of olive ghouls, purple tanks and pale runners
 	local spirit_n = D.SIDE.SPIRITS[floor_idx] or D.SIDE.SPIRITS[1]
+	local mix = D.SIDE.GHOUL_MIX[floor_idx] or D.SIDE.GHOUL_MIX[1]
+	local variants = {}
+	for _, name in ipairs({"ghoul", "runner", "tank"}) do
+		for _ = 1, (mix[name] or 0) do variants[#variants + 1] = name end
+	end
+	rng:shuffle(variants)
+	local ghoul_n = #variants
 	local cand = {}
 	for x2 = 10, arena_x0 - 4 do
 		if ground_col(x2) and ground_col(x2 + 1) and ground_col(x2 - 1) then cand[#cand + 1] = x2 end
@@ -149,11 +155,17 @@ function MG.generate(seed, floor_idx)
 		return true
 	end
 	local ghoul_spawns = {}
+	local vi = 0
 	for _, x2 in ipairs(cand) do
 		if #ghoul_spawns >= ghoul_n then break end
 		if allowed(x2) then
 			used[#used + 1] = x2
-			ghoul_spawns[#ghoul_spawns + 1] = {kind = "ghoul", x = (x2 - 0.5) * T, y = gfeet - D.GHOUL.r}
+			vi = vi + 1
+			local variant = variants[vi]
+			ghoul_spawns[#ghoul_spawns + 1] = {
+				kind = "ghoul", variant = variant,
+				x = (x2 - 0.5) * T, y = gfeet - D.GHOUL_KINDS[variant].r,
+			}
 		end
 	end
 
@@ -167,12 +179,15 @@ function MG.generate(seed, floor_idx)
 
 	-- exit arena wave (spawned when the player crosses arena.trigger_x)
 	local arena_wave = {}
-	local gcount = (floor_idx == 1) and 2 or 3
-	local scount = (floor_idx == 1) and 1 or 2
-	for i = 1, gcount do
+	local gvariants = D.SIDE.ARENA_GHOULS[floor_idx] or D.SIDE.ARENA_GHOULS[1]
+	for i, variant in ipairs(gvariants) do
 		local tx = W - 10 + (i - 1) * 3
-		arena_wave[#arena_wave + 1] = {kind = "ghoul", x = (tx - 0.5) * T, y = gfeet - D.GHOUL.r}
+		arena_wave[#arena_wave + 1] = {
+			kind = "ghoul", variant = variant,
+			x = (tx - 0.5) * T, y = gfeet - D.GHOUL_KINDS[variant].r,
+		}
 	end
+	local scount = (floor_idx == 1) and 1 or 2
 	for i = 1, scount do
 		local tx = W - 15 + i * 2
 		arena_wave[#arena_wave + 1] = {kind = "spirit", x = (tx - 0.5) * T, y = (6 - (i - 1)) * T}

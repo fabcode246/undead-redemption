@@ -49,11 +49,18 @@ Built on the local [loom](../loom) engine (Odin + raylib, Lua game layer).
   180 px ahead when thrown from the ground; S + P is a short toss that bursts
   right in front.  3 bottles, splash 56 px (4 dmg spirits, 2 dmg ghouls),
   refilled only at a font.  Souls drift down to the floor after an air kill.
-- Ghouls are walkers with gravity: patrol, chase within 430 x 180 px, 0.42 s
-  wind-up (red diamond telegraph) then a 0.2 s lunge, 0.45 s recovery, 1 s
-  cooldown.  Roll through the lunge or jump over it.
-- Spawns per biome: ghouls 9 / 12 / 15, spirits 5 / 7 / 9, plus the arena wave
-  (2 ghouls + 1 spirit, then 3 + 2).  Crossing the arena line seals the gate
+- Ghouls are walkers with gravity, in three varieties that all deal 1 contact
+  damage:
+    olive ghoul   4 HP  — baseline: chase 92 px/s, 0.42 s wind-up, 0.2 s lunge, 1 s cooldown
+    purple tank  10 HP  — same damage and chase, bigger (r 18), 0.46 s wind-up,
+                          0.5 s recovery, takes 45% knockback (kb_scale 0.45),
+                          always drops 1 soul; two full light+heavy combos kill it
+    pale runner   3 HP  — chase 150 px/s, 0.26 s wind-up, 0.4 s lunge at 400 px/s,
+                          0.34 s recovery, one heavy swing (3 dmg) kills it
+  Roll through the lunge or jump over it.
+- Spawn mix per biome (ghouls / runners / tanks): 6/2/1, 7/3/2, 8/4/3 (9 / 12 / 15
+  roamers); spirits 5 / 7 / 9; arena wave: ghoul+runner + 1 spirit, then
+  ghoul+tank+runner + 2 spirits.  Crossing the arena line seals the gate
   with a barrier; killing every arena enemy opens it and the exit door.
 - Pits cost 1 HP and spit you back to the last solid ground.
 - Angels, fonts, souls, 10 upgrades, sin ledger, win/lose, seed system and the

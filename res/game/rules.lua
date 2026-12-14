@@ -162,10 +162,16 @@ end
 -- --------------------------------------------------------------------------
 -- enemies
 -- --------------------------------------------------------------------------
-local function spawn_enemy(sim, kind, x, y)
-	local t = (kind == "ghoul") and D.GHOUL or D.SPIRIT
+local function spawn_enemy(sim, kind, x, y, variant)
+	local t, vname
+	if kind == "ghoul" then
+		vname = (variant and D.GHOUL_KINDS[variant]) and variant or "ghoul"
+		t = D.GHOUL_KINDS[vname]
+	else
+		t = D.SPIRIT
+	end
 	local e = {
-		kind = kind, x = x, y = y, hp = t.hp, max = t.hp, r = t.r,
+		kind = kind, variant = vname, def = t, x = x, y = y, hp = t.hp, max = t.hp, r = t.r,
 		flash = 0, stun = 0, kx = 0, ky = 0, spawn_t = 0.45, dead = false,
 		phase = ((x * 0.013 + y * 0.017) % PI2), wob = 0, arena = false,
 	}
@@ -215,7 +221,7 @@ function R.kill_enemy(sim, e)
 		end
 	else
 		sim.stats.ghouls = sim.stats.ghouls + 1
-		if sim.rng:chance(D.SOUL.ghoul_drop) then
+		if sim.rng:chance((e.def and e.def.soul_drop) or D.SOUL.ghoul_drop) then
 			sim.wisps[#sim.wisps + 1] = {x = e.x, y = e.y, age = 0}
 		end
 	end
@@ -223,7 +229,7 @@ function R.kill_enemy(sim, e)
 end
 
 local function update_ghoul(sim, e, dt)
-	local t = D.GHOUL
+	local t = e.def or D.GHOUL_KINDS.ghoul
 	local pl = sim.player
 	local S = D.SIDE
 	e.cool = max(0, (e.cool or 0) - dt)
@@ -356,7 +362,7 @@ function R.load_floor(sim, fi)
 		cost = D.ANGEL_COST[fi], sold = false,
 		x = fl.angel.x, y = fl.angel.y,
 	}
-	for _, s in ipairs(fl.ghoul_spawns) do sim.enemies[#sim.enemies + 1] = spawn_enemy(sim, "ghoul", s.x, s.y) end
+	for _, s in ipairs(fl.ghoul_spawns) do sim.enemies[#sim.enemies + 1] = spawn_enemy(sim, "ghoul", s.x, s.y, s.variant) end
 	for _, s in ipairs(fl.spirit_spawns) do sim.enemies[#sim.enemies + 1] = spawn_enemy(sim, "spirit", s.x, s.y) end
 
 	local pl = sim.player
@@ -499,7 +505,7 @@ function R.update_swing(sim, dt)
 					if rel >= -half - 0.14 and rel <= sweep_end then
 						sw.hit[e] = true
 						local dd = (d > 0.01) and d or 1
-						local kb = sw.def.kb * ((sim.up.weight > 0) and 1.35 or 1)
+						local kb = sw.def.kb * ((sim.up.weight > 0) and 1.35 or 1) * ((e.def and e.def.kb_scale) or 1)
 						e.kx, e.ky = dx / dd * kb, dy / dd * kb
 						if sw.mode == "up" then e.ky = -abs(kb) * 0.9; e.kx = dx / dd * kb * 0.4 end
 						e.stun = sw.def.stun * ((sim.up.weight > 0) and 1.6 or 1)
@@ -681,7 +687,7 @@ function R.start_arena(sim)
 	sim.arena_state = "fighting"
 	sim.arena.sealed = true
 	for _, w in ipairs(sim.arena_wave) do
-		local e = spawn_enemy(sim, w.kind, w.x, w.y)
+		local e = spawn_enemy(sim, w.kind, w.x, w.y, w.variant)
 		e.arena = true
 		sim.enemies[#sim.enemies + 1] = e
 	end
@@ -954,7 +960,10 @@ function R.debug_state(sim, name)
 	if name == "play" then
 		local g
 		for _, e in ipairs(sim.enemies) do
-			if e.kind == "ghoul" and e.x > sim.w * T * 0.25 then g = e; break end
+			if e.kind == "ghoul" and e.x > sim.w * T * 0.25 then
+				if e.variant == "tank" then g = e; break end
+				if not g then g = e end
+			end
 		end
 		local pl = sim.player
 		if g then
@@ -963,15 +972,35 @@ function R.debug_state(sim, name)
 			pl.facing = 1
 			pl.vy = 0
 			pl.on_ground = true
+			pl.iframe = 60
 			sim.hp = 4
 			sim.souls = 3
-			g.hp = 2
+			g.hp = g.max - 2
 			g.state = "windup"
 			g.state_t = 0.25
 			g.cool = 1
 			pl.swing = {t = 0.085, w = 0.05, a = 0.09, r = 0.10, dur = 0.24, dir = 0,
 				mode = "fwd", step = 1, hit = {}, def = D.SIDE_SWING.light}
 			pl.swing_cd = 0.15
+			-- line up a base ghoul and a runner either side for the bestiary shot
+			local base, runner
+			for _, e in ipairs(sim.enemies) do
+				if e.kind == "ghoul" and e ~= g then
+					if e.variant == "ghoul" and not base then base = e end
+					if e.variant == "runner" and not runner then runner = e end
+				end
+			end
+			if base then
+				base.x, base.y = pl.x - 150, sim.floor.ground_y - base.r
+				base.spawn_t, base.state, base.cool, base.on_ground, base.face = 0, "patrol", 99, true, 1
+				base.stun = 999
+			end
+			if runner then
+				runner.x, runner.y = g.x + 150, sim.floor.ground_y - runner.r
+				runner.spawn_t, runner.state, runner.cool, runner.on_ground, runner.face = 0, "chase", 99, true, -1
+				runner.stun = 999
+			end
+			g.stun = 999
 		end
 	elseif name == "angel" then
 		local pl = sim.player

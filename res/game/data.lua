@@ -18,6 +18,8 @@ D.C = {
 	lapis = 0x3567c4, lapisHi = 0x8ab5ff,
 	olive = 0x656f3e, oliveHi = 0x99a35e,
 	spirit = 0xb9cfe2, spiritDim = 0x6f88a0,
+	violet = 0x6a4a8c, violetHi = 0x9c78c2,
+	runner = 0x9ba245, runnerHi = 0xccd478,
 	paper = 0xe7d8b2, paper2 = 0xf1e5c6, paper3 = 0xd3c39c, paperEdge = 0x2a1d12,
 	inkText = 0x1d1610, inkTextDim = 0x5a4a36,
 	wood = 0x6a4a2b, woodHi = 0x8f663a,
@@ -39,6 +41,16 @@ D.SIDE = {
 	ROWS = 13, GROUND_ROW = 11,
 	WIDTHS = {156, 172, 188},
 	GHOULS = {9, 12, 15}, SPIRITS = {5, 7, 9},
+	GHOUL_MIX = {
+		{ghoul = 6, runner = 2, tank = 1},
+		{ghoul = 7, runner = 3, tank = 2},
+		{ghoul = 8, runner = 4, tank = 3},
+	},
+	ARENA_GHOULS = {
+		{"ghoul", "runner"},
+		{"ghoul", "tank", "runner"},
+		{"ghoul", "tank", "runner"},
+	},
 }
 
 D.CROSS = {arc = 130, buffer = 0.15, kb_decay = 9, hitstop = 0.055, quick_recover = 0.03, quick_min = 0.05}
@@ -50,13 +62,28 @@ D.SIDE_SWING = {
 
 D.PLAYER = {hp = 6, iframe = 0.9}
 
-D.GHOUL = {
-	hp = 4, r = 15, dmg = 1,
-	patrol = 45, chase = 92,
-	aggro_x = 430, aggro_y = 180,
-	windup_range = 112, windup = 0.42,
-	lunge = 330, lunge_t = 0.20, recover = 0.45, cd = 1.0,
+-- Ghoul varieties: all deal the same contact damage (1).
+--   ghoul  : olive, 4 HP, the baseline walker
+--   tank   : purple, 10 HP, bulkier, shrugs off knockback, always drops a soul
+--   runner : pale yellow-green, 3 HP, much faster with a shorter wind-up
+D.GHOUL_KINDS = {
+	ghoul = {
+		hp = 4, r = 15, dmg = 1, kb_scale = 1.0, soul_drop = 0.20,
+		patrol = 45, chase = 92, aggro_x = 430, aggro_y = 180,
+		windup_range = 112, windup = 0.42, lunge = 330, lunge_t = 0.20, recover = 0.45, cd = 1.0,
+	},
+	tank = {
+		hp = 10, r = 18, dmg = 1, kb_scale = 0.45, soul_drop = 1.0,
+		patrol = 38, chase = 92, aggro_x = 430, aggro_y = 180,
+		windup_range = 116, windup = 0.46, lunge = 330, lunge_t = 0.22, recover = 0.50, cd = 1.0,
+	},
+	runner = {
+		hp = 3, r = 12, dmg = 1, kb_scale = 1.2, soul_drop = 0.20,
+		patrol = 60, chase = 150, aggro_x = 470, aggro_y = 190,
+		windup_range = 96, windup = 0.26, lunge = 400, lunge_t = 0.16, recover = 0.34, cd = 0.8,
+	},
 }
+D.GHOUL = D.GHOUL_KINDS.ghoul
 D.SPIRIT = {hp = 4, r = 14, dmg = 1, speed = 64, aggro = 560, wobble = 28, freq = 2.2}
 
 D.WATER = {max = 3, radius = 56, dmg_ghoul = 2, dmg_spirit = 4, cd = 0.45}

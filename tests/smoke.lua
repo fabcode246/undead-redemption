@@ -40,6 +40,12 @@ for fi = 1, 3 do
 			end
 		end
 		if #fl.ghoul_spawns ~= D.SIDE.GHOULS[fi] then mg_ok = false; bad = "ghoul count " .. #fl.ghoul_spawns end
+		local vc = {}
+		for _, s in ipairs(fl.ghoul_spawns) do vc[s.variant or "ghoul"] = (vc[s.variant or "ghoul"] or 0) + 1 end
+		local mix = D.SIDE.GHOUL_MIX[fi]
+		if (vc.ghoul or 0) ~= mix.ghoul or (vc.tank or 0) ~= mix.tank or (vc.runner or 0) ~= mix.runner then
+			mg_ok = false; bad = "ghoul mix " .. seed .. "/" .. fi
+		end
 		if #fl.spirit_spawns ~= D.SIDE.SPIRITS[fi] then mg_ok = false; bad = "spirit count" end
 		-- arena ground fully solid
 		for x = fl.arena.x0 - 1, fl.w - 1 do if fl.tiles[GY][x] ~= 1 then mg_ok = false; bad = "arena pit" end end
@@ -113,6 +119,70 @@ R.do_swing(simc, "fwd")
 ok(pc.swing and pc.swing.step == 2, "second swing is the heavy combo step", pc.swing and pc.swing.step)
 step(simc, 14, {})
 ok(gh.hp < hp1 or gh.dead, "heavy swing hit too", gh.hp)
+
+-- 4b. ghoul varieties: purple tank (more HP, same damage), pale runner (fast, frail)
+local base_def, tank_def, run_def = D.GHOUL_KINDS.ghoul, D.GHOUL_KINDS.tank, D.GHOUL_KINDS.runner
+ok(tank_def.hp > base_def.hp and tank_def.dmg == base_def.dmg, "purple tank: more HP, same damage", tank_def.hp .. " vs " .. base_def.hp)
+ok(run_def.hp < base_def.hp and run_def.chase > base_def.chase, "pale runner: frailer and faster", run_def.chase .. " vs " .. base_def.chase)
+ok(run_def.dmg == base_def.dmg and tank_def.dmg == run_def.dmg, "every ghoul variety deals the same damage")
+local simv = R.make_sim(77)
+R.begin(simv)
+local pv = simv.player
+step(simv, 20, {})
+local seen = {}
+for _, e in ipairs(simv.enemies) do
+	if e.kind == "ghoul" then seen[e.variant] = e end
+end
+ok(seen.ghoul ~= nil and seen.tank ~= nil and seen.runner ~= nil, "biome 1 spawns all three varieties", (seen.ghoul and "g" or "-") .. (seen.tank and "t" or "-") .. (seen.runner and "r" or "-"))
+local tk = seen.tank
+if tk then
+	ok(tk.hp == tank_def.hp and tk.max == tank_def.hp, "tank spawns with its 10 HP", tk.hp)
+	local hp0 = tk.hp
+	-- one full light+heavy combo = 5 damage: a normal ghoul dies, the tank lives
+	tk.x, tk.y = pv.x + 48, simv.floor.ground_y - tk.r
+	tk.spawn_t, tk.state, tk.cool, tk.kx, tk.ky, tk.vx, tk.vy, tk.on_ground = 0, "patrol", 99, 0, 0, 0, 0, true
+	R.do_swing(simv, "fwd")
+	step(simv, 12, {})
+	tk.x, tk.y = pv.x + 48, simv.floor.ground_y - tk.r
+	tk.kx, tk.ky, tk.vx, tk.vy = 0, 0, 0, 0
+	R.do_swing(simv, "fwd")
+	step(simv, 14, {})
+	ok(tk.hp == hp0 - 5 and not tk.dead, "tank survives a full light+heavy combo (10 -> 5)", tk.hp)
+	ok(tk.kx ~= nil, "tank keeps its knockback state")
+end
+-- knockback scales per variety: a tank flies less than a base ghoul from the same hit
+local simk = R.make_sim(77)
+R.begin(simk)
+local pk = simk.player
+step(simk, 20, {})
+local gbase, gtank
+for _, e in ipairs(simk.enemies) do
+	if e.kind == "ghoul" then
+		if e.variant == "ghoul" and not gbase then gbase = e end
+		if e.variant == "tank" and not gtank then gtank = e end
+	end
+end
+if gbase and gtank then
+	-- swing lands on the active ticks; sample the impulse right after a hit tick
+	gbase.x, gbase.y = pk.x + 48, simk.floor.ground_y - gbase.r
+	gbase.spawn_t, gbase.state, gbase.cool, gbase.kx, gbase.ky, gbase.vx, gbase.vy, gbase.on_ground = 0, "patrol", 99, 0, 0, 0, 0, true
+	R.do_swing(simk, "fwd")
+	local kbg = 0
+	for i = 1, 10 do
+		R.update(simk, 1 / 60, {})
+		kbg = math.max(kbg, math.abs(gbase.kx))
+	end
+	gtank.x, gtank.y = pk.x + 48, simk.floor.ground_y - gtank.r
+	gtank.spawn_t, gtank.state, gtank.cool, gtank.kx, gtank.ky, gtank.vx, gtank.vy, gtank.on_ground = 0, "patrol", 99, 0, 0, 0, 0, true
+	pk.swing_cd = 0; pk.swing = nil; simk.hitstop = 0; pk.combo = 0; pk.combo_t = 0
+	R.do_swing(simk, "fwd")
+	local kbt = 0
+	for i = 1, 10 do
+		R.update(simk, 1 / 60, {})
+		kbt = math.max(kbt, math.abs(gtank.kx))
+	end
+	ok(kbt > 0 and kbg > 0 and kbt < kbg, "tank shrugs off more knockback than a base ghoul", string.format("%.0f vs %.0f", kbt, kbg))
+end
 
 -- spirit immunity
 local sims = R.make_sim(77)
